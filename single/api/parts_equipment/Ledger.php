@@ -7,11 +7,12 @@ final class PartsEquipmentError extends RuntimeException
 
 final class PartsEquipmentLedger
 {
-    public const PLATFORMS = ['RC', 'XH', 'XX', 'DR', 'XHQ'];
+    public const PLATFORMS = ['RC', 'KWX', 'XH', 'XX', 'DR', 'XHQ'];
     public const INBOUND_SOURCES = ['网购'];
 
     private $data;
     private $zone;
+    private $originPlatform = 'RC';
 
     public function __construct(array $data)
     {
@@ -32,9 +33,36 @@ final class PartsEquipmentLedger
     {
         $view = $this->data;
         unset($view['sequence']);
+        foreach (['moves', 'shipments', 'returns', 'repairs', 'history', 'audit', 'products'] as $list) {
+            $view[$list] = array_map([self::class, 'platformDefaults'], $view[$list]);
+        }
         $view['platforms'] = self::PLATFORMS;
         $view['inboundSources'] = self::INBOUND_SOURCES;
         return $view;
+    }
+
+    // V1 records were all created in RC. Only RC venues could be linked by ID.
+    private static function platformDefaults(array $row): array
+    {
+        $row += ['originPlatform' => 'RC'];
+        if (isset($row['venueId'])) {
+            $row += ['venuePlatform' => (int)$row['venueId'] > 0 ? 'RC' : ''];
+        }
+        if (isset($row['when'], $row['device'])) {
+            $row += [
+                'vehiclePlatform' => (string)$row['device'] === '' ? '' : (($row['platform'] ?? '') ?: 'RC'),
+                'vehicleLinked' => ($row['deviceName'] ?? '') !== '',
+            ];
+        }
+        if (!empty($row['dispatch'])) {
+            $row['dispatch'] = self::platformDefaults($row['dispatch']);
+        }
+        foreach (['materials', 'followups'] as $list) {
+            if (!empty($row[$list])) {
+                $row[$list] = array_map([self::class, 'platformDefaults'], $row[$list]);
+            }
+        }
+        return $row;
     }
 
     public static function text(array $fields, string $key, int $limit, string $label, bool $required = false): string
@@ -85,9 +113,9 @@ final class PartsEquipmentLedger
         return $value;
     }
 
-    private function platform(array $fields): string
+    private function platform(array $fields, string $key = 'platform'): string
     {
-        $value = self::text($fields, 'platform', 10, '使用平台');
+        $value = self::text($fields, $key, 10, '平台');
         if ($value !== '' && !in_array($value, self::PLATFORMS, true)) {
             throw new PartsEquipmentError('请选择列表中的使用平台。', 422);
         }
@@ -117,9 +145,25 @@ final class PartsEquipmentLedger
 
     private function partner(array $fields, bool $required = false): array
     {
+        $venueId = (int)($fields['rcVenueId'] ?? 0);
         return [
             'partner' => self::text($fields, 'partner', 160, '场地或去向', $required),
-            'venueId' => (int)($fields['rcVenueId'] ?? 0),
+            'venueId' => $venueId,
+            'venuePlatform' => $venueId > 0 ? ($this->platform($fields, 'rcVenuePlatform') ?: 'RC') : '',
+        ];
+    }
+
+    private function vehicle(array $fields, bool $required = false): array
+    {
+        $serial = self::text($fields, 'device', 100, '车辆序列号', $required);
+        $platform = $this->platform($fields);
+        $selectedSource = $this->platform($fields, 'rcVehiclePlatform');
+        return [
+            'device' => $serial,
+            'deviceName' => $serial === '' ? '' : self::text($fields, 'vehicleName', 160, '车辆名称'),
+            'vehiclePlatform' => $serial === '' ? '' : ($selectedSource ?: ($platform ?: 'RC')),
+            'vehicleLinked' => $serial !== '' && $selectedSource !== '',
+            'platform' => $platform,
         ];
     }
 
@@ -176,7 +220,7 @@ final class PartsEquipmentLedger
         if ($action === 'addProduct') {
             $id = $this->nextId('WG-');
             $name = self::text($fields, 'name', 60, '商品名称', true);
-            array_unshift($this->data['products'], ['id' => $id, 'name' => $name, 'info' => $this->productInfo($fields)]);
+            array_unshift($this->data['products'], ['id' => $id, 'name' => $name, 'info' => $this->productInfo($fields), 'originPlatform' => $this->originPlatform]);
             return ['新增配件商品', $id, $name];
         }
         if ($action === 'editCatalog') {
@@ -233,6 +277,7 @@ final class PartsEquipmentLedger
             'id' => $this->nextId($kind === '入库' ? 'RK-' : 'CK-'),
             'date' => $date,
             'kind' => $kind,
+            'originPlatform' => $this->originPlatform,
             'part' => $part,
             'qty' => $qty,
         ] + $fields;
@@ -345,6 +390,7 @@ final class PartsEquipmentLedger
         }
         $purpose = self::text($fields, 'purpose', 200, '用途');
         $row['followups'][] = $this->partner($fields) + [
+            'originPlatform' => $this->originPlatform,
             'date' => $date, 'qty' => $qty, 'purpose' => $purpose,
             'platform' => $this->platform($fields), 'device' => $device, 'relatedRepair' => $relatedRepair,
         ];
@@ -356,7 +402,7 @@ final class PartsEquipmentLedger
         $id = $action === 'editShip' ? $id : '';
         $when = $this->date($fields, 'when', true);
         $items = self::text($fields, 'items', 250, '其他发货内容');
-        $vehicle = self::text($fields, 'device', 100, '车辆序列号');
+        $vehicle = $this->vehicle($fields);
         $linkedMoves = $fields['stockItems'] ?? [];
         if (!is_array($linkedMoves) || count($linkedMoves) > 100) {
             throw new PartsEquipmentError('请选择有效的出库记录。', 422);
@@ -382,14 +428,11 @@ final class PartsEquipmentLedger
             $part = $this->data['parts'][$this->index('parts', $move['part'])];
             $stockItems[] = ['moveId' => $moveId, 'part' => $part[0], 'name' => $part[1], 'unit' => $part[2], 'qty' => $qty];
         }
-        if ($vehicle === '' && $items === '' && !$stockItems) {
+        if ($vehicle['device'] === '' && $items === '' && !$stockItems) {
             throw new PartsEquipmentError('请选择已出库配件、填写车辆序列号或填写其他发货内容。', 422);
         }
-        $row = $this->partner($fields, true) + [
+        $row = $this->partner($fields, true) + $vehicle + [
             'when' => $when,
-            'device' => $vehicle,
-            'deviceName' => self::text($fields, 'vehicleName', 160, '车辆名称'),
-            'platform' => $this->platform($fields),
             'region' => self::text($fields, 'region', 240, '收货地址', true),
             'carrier' => self::text($fields, 'carrier', 80, '物流公司', true),
             'tracking' => self::text($fields, 'tracking', 80, '运单号', true),
@@ -402,36 +445,35 @@ final class PartsEquipmentLedger
             $index = $this->index('shipments', $id);
             $old = $this->data['shipments'][$index];
             $before = $old['partner'] . ' · ' . $old['tracking'] . ' → ';
-            $this->data['shipments'][$index] = ['id' => $id] + $row;
+            $this->data['shipments'][$index] = array_replace($old, $row);
         } else {
             $id = $this->nextId('RC-YK-CL-', 8);
-            array_unshift($this->data['shipments'], ['id' => $id] + $row);
+            array_unshift($this->data['shipments'], ['id' => $id, 'originPlatform' => $this->originPlatform] + $row);
         }
-        return [$action === 'ship' ? '登记发货' : '修改发货', $id, $before . $row['partner'] . ' · ' . $row['tracking'] . ' · ' . $vehicle, $vehicle];
+        return [$action === 'ship' ? '登记发货' : '修改发货', $id, $before . $row['partner'] . ' · ' . $row['tracking'] . ' · ' . $row['device'], $row['device']];
     }
 
     private function intake(string $action, string $id, array $fields): array
     {
         $id = $action === 'editRepair' ? $id : '';
-        $serial = self::text($fields, 'device', 100, '车辆序列号', true);
+        $vehicle = $this->vehicle($fields, true);
+        $serial = $vehicle['device'];
         $when = $this->date($fields, 'when', true);
-        $row = $this->partner($fields, true) + [
-            'device' => $serial,
-            'deviceName' => self::text($fields, 'vehicleName', 160, '车辆名称'),
+        $row = $this->partner($fields, true) + $vehicle + [
             'when' => $when,
-            'platform' => $this->platform($fields),
             'region' => self::text($fields, 'region', 240, '寄回地址'),
             'inbound' => self::text($fields, 'inbound', 80, '寄回运单号'),
             'note' => self::text($fields, 'note', 200, '备注'),
         ];
         if ($action === 'companyReturn') {
             $id = $this->nextId('RC-YK-CL-', 8);
-            array_unshift($this->data['returns'], ['id' => $id] + $row);
+            array_unshift($this->data['returns'], ['id' => $id, 'originPlatform' => $this->originPlatform] + $row);
             return ['登记寄回留存', $id, $serial . ' · ' . $row['partner'], $serial];
         }
         foreach ($this->data['repairs'] as $old) {
             if ($old['id'] !== $id && empty($old['deleted']) && empty($old['dispatch'])
-                && $old['platform'] === $row['platform'] && strcasecmp($old['device'], $serial) === 0) {
+                && ($old['vehiclePlatform'] ?? (($old['platform'] ?? '') ?: 'RC')) === $row['vehiclePlatform']
+                && strcasecmp($old['device'], $serial) === 0) {
                 throw new PartsEquipmentError('这台车已有未返寄的维修单 ' . $old['id'] . '。', 422);
             }
         }
@@ -445,7 +487,7 @@ final class PartsEquipmentLedger
             $repair = array_replace($repair, $row);
         } else {
             $id = $this->nextId('RC-YK-CL-', 8);
-            array_unshift($this->data['repairs'], ['id' => $id, 'materials' => []] + $row);
+            array_unshift($this->data['repairs'], ['id' => $id, 'originPlatform' => $this->originPlatform, 'materials' => []] + $row);
         }
         return [$action === 'repair' ? '登记寄修收件' : '修改寄修收件', $id, $serial . ' · ' . $row['partner'] . ' · ' . $row['issue'], $serial];
     }
@@ -476,6 +518,7 @@ final class PartsEquipmentLedger
                 throw new PartsEquipmentError('返寄时间不能早于完工时间。', 422);
             }
             $row['dispatch'] = $this->partner($fields, true) + [
+                'originPlatform' => $this->originPlatform,
                 'when' => $when,
                 'region' => self::text($fields, 'region', 240, '返寄地址'),
                 'carrier' => self::text($fields, 'carrier', 80, '物流公司', true),
@@ -492,7 +535,10 @@ final class PartsEquipmentLedger
         if ($action === 'repairSelf') {
             $name = self::text($fields, 'item', 80, '自购配件名称', true);
             $unit = self::text($fields, 'unit', 12, '单位', true);
-            $row['materials'][] = ['source' => 'self', 'name' => $name, 'unit' => $unit, 'qty' => $qty, 'price' => $price];
+            $row['materials'][] = [
+                'source' => 'self', 'originPlatform' => $this->originPlatform, 'name' => $name,
+                'unit' => $unit, 'qty' => $qty, 'price' => $price,
+            ];
             return ['登记维修自购配件', $id, $name . ' · ' . $qty . ' ' . $unit, $row['device']];
         }
         $moveId = self::text($fields, 'moveId', 40, '出库编号');
@@ -501,7 +547,8 @@ final class PartsEquipmentLedger
             $partId = self::text($fields, 'part', 40, '配件', true);
             $part = $this->adjustStock($partId, -$qty);
             $move = $this->newMove('出库', $partId, $qty, (new DateTimeImmutable('now', $this->zone))->format('Y-m-d'), [
-                'partner' => $row['partner'], 'venueId' => $row['venueId'],
+                'partner' => $row['partner'], 'venueId' => $row['venueId'] ?? 0,
+                'venuePlatform' => $row['venuePlatform'] ?? (empty($row['venueId']) ? '' : 'RC'),
                 'note' => '维修领料', 'repairId' => $id, 'platform' => $row['platform'],
             ]);
             $moveId = $move['id'];
@@ -518,7 +565,7 @@ final class PartsEquipmentLedger
             $part = $this->data['parts'][$this->index('parts', $move['part'])];
         }
         $row['materials'][] = [
-            'source' => 'stock', 'part' => $part[0], 'name' => $part[1], 'unit' => $part[2],
+            'source' => 'stock', 'originPlatform' => $this->originPlatform, 'part' => $part[0], 'name' => $part[1], 'unit' => $part[2],
             'qty' => $qty, 'price' => $price, 'moveId' => $moveId, 'createdMove' => $createdMove,
         ];
         return ['登记维修库存配件', $id, $part[1] . ' · ' . $qty . ' ' . $part[2] . ' · ' . $moveId, $row['device']];
@@ -557,6 +604,7 @@ final class PartsEquipmentLedger
                 }
             }
             $entry = $this->partner($fields, true) + [
+                'originPlatform' => $this->originPlatform,
                 'date' => $date, 'device' => $id, 'end' => '', 'platform' => $this->platform($fields),
                 'note' => self::text($fields, 'note', 200, '备注'),
             ];
@@ -647,6 +695,7 @@ final class PartsEquipmentLedger
 
     public function apply(string $action, string $id, array $fields, array $actor): array
     {
+        $this->originPlatform = $this->platform($actor, 'originPlatform') ?: 'RC';
         $page = 'stock';
         if (in_array($action, ['addPart', 'edit', 'editProduct', 'addProduct', 'editCatalog'], true)) {
             $page = in_array($action, ['addProduct', 'editCatalog'], true) ? 'products' : 'stock';
@@ -688,7 +737,7 @@ final class PartsEquipmentLedger
             'at' => (new DateTimeImmutable('now', $this->zone))->format('Y-m-d H:i:s'),
             'page' => $page, 'action' => $event[0], 'code' => $event[1], 'detail' => $event[2],
             'linkedDevice' => $event[3] ?? '', 'risk' => ($event[4] ?? false) ? '撤销记录' : '',
-            'operator' => $actor['displayName'], 'operatorId' => $actor['id'],
+            'operator' => $actor['displayName'], 'operatorId' => $actor['id'], 'originPlatform' => $this->originPlatform,
         ];
         array_unshift($this->data['audit'], $audit);
         return $audit;

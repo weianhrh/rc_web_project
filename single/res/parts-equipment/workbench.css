@@ -573,3 +573,6 @@ details[open]>.record-summary{border-bottom:1px solid var(--line)}
 }
 
 textarea { min-height: 4rem; }
+
+.workspace-platform{display:flex;align-items:center;gap:8px;font-size:14px}
+.lookup-field [data-lookup-selection]:empty{display:none}

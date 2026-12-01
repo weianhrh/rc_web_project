@@ -8,6 +8,7 @@ function beijingToday(){return beijingCalendar.format(new Date())}
 
 const platformNames = {
   RC: 'RC物联',
+  KWX: '酷玩星',
   XX: '小熊远控',
   XH: '星河远控',
   DR: 'DriveNet',
@@ -109,7 +110,7 @@ function mechIcon(name){
 }
 function repairBadge(id){
   if(id!=='repairs')return '';
-  const count=liveRepairs().filter(row=>!row.completed).length;
+  const count=liveRepairs().filter(row=>!row.completed&&platformMatch(row)).length;
   return count?'<span class="repair-badge" aria-label="'+count+' 台维修中">'+count+'</span>':'';
 }
 function workspaceDirectory(){
@@ -120,21 +121,21 @@ function workspaceDirectory(){
     return '<button type="button" class="workspace-tile" data-action="page:'+id+'">'+mechIcon(id)+'<span>'+esc(label)+'</span>'+repairBadge(id)+'</button>';
   }).join('');
   return '<div class="workspace-home"><section class="workspace-directory panel" aria-labelledby="workspaceTitle">'+
-    '<div class="section-head"><h1 id="workspaceTitle">业务专区</h1>'+ '<div class="actions">'+button('平台管理','platforms')+button('数据备份与交接','backup')+'</div></div>'+
+    '<div class="section-head"><h1 id="workspaceTitle">业务专区</h1>'+ '<div class="actions">'+'<label class="workspace-platform">业务平台'+platformFilterControl()+'</label>'+button('数据备份与交接','backup')+'</div></div>'+
     '<div class="workspace-tiles">'+tiles+'</div></section>'+
     '<section class="workspace-audit panel" aria-label="网页操作记录"><button type="button" class="workspace-tile" data-action="page:staff">'+mechIcon('staff')+'<span>网页操作记录</span></button></section></div>';
 }
 function redraw(){
   nav.innerHTML=Object.entries(pages).filter(([id])=>id!=='staff').map(([id,[name]])=>'<button class="'+(page===id?'active':'')+'" '+(page===id?'aria-current="page" ':'')+'data-action="page:'+id+'">'+mechIcon(id)+'<span class="nav-label">'+name+'</span>'+repairBadge(id)+'</button>').join('');
   document.querySelector('#crumb').textContent=pages[page][0];
-  document.querySelector('#storageStatus').textContent=account.name+(account.canWrite?' · 可登记':' · 只读');
+  document.querySelector('#storageStatus').textContent=platformLabel(originPlatform)+' · '+account.name+(account.canWrite?' · 可登记':' · 只读');
   if(page==='overview'){
     app.innerHTML=workspaceDirectory();
     return;
   }
   const actions={stock:button('＋ 新增配件','addPart')+button('＋ 登记入库','in',true),products:button('＋ 新增配件商品','addProduct',true),moves:button('＋ 登记出库','out')+button('＋ 登记入库','in',true),usage:button('＋ 从库存领用','use')+button('＋ 新增设备','addDevice')+button('＋ 登记设备使用','assign',true),shipping:button('＋ 登记发货','ship',true),repairs:'',logistics:'',staff:''};
   app.innerHTML='<header class="head page-head"><div class="head-content"><div><h1>'+pages[page][0]+'</h1><p class="muted">'+pages[page][2]+'</p></div><div class="actions">'+actions[page]+'</div></div></header>'+
-    '<div class="global"><div class="global-search"><span aria-hidden="true">⌕</span><input type="search" class="search search-global" id="globalSearch" aria-label="全站搜索" placeholder="搜索配件、设备、加盟商或记录" value="'+esc(globalQuery)+'"><kbd>Ctrl / ⌘ K</kbd></div></div><div id="globalResults"></div><div id="pageBody">'+
+    '<div class="global"><div class="global-search"><span aria-hidden="true">⌕</span><input type="search" class="search search-global" id="globalSearch" aria-label="全平台业务记录搜索" placeholder="搜索已登记的配件、设备或场地" value="'+esc(globalQuery)+'"><kbd>Ctrl / ⌘ K</kbd></div></div><div id="globalResults"></div><div id="pageBody">'+
     ('<div class="panel offset"><div class="section-head"><h2>'+pages[page][0]+'</h2><div class="actions">'+platformFilterControl()+(page==='stock'?button(lowOnly?'显示全部':'仅看低库存','low'):'')+'<input class="search" type="search" aria-label="搜索记录" placeholder="'+(page==='usage'?'配件 / 设备 / 加盟商':'输入关键词搜索')+'" value="'+esc(filter)+'"></div></div><div id="results">'+results()+'</div></div>')+'</div>';
   renderGlobal();
 }
@@ -159,7 +160,7 @@ function repairCards(rows,editable=false){
   return logisticsCards(rows.map(row=>{
     const status=row.dispatch?'已返寄':row.completed?'维修完成，待返寄':'维修中';
     const next=!editable?'':!row.completed?finishRepairButton(row.id):!row.dispatch?button('登记维修返寄','repairDispatch:'+row.id,true):'';
-    const fields=[['寄回加盟商',esc(row.partner)],['使用平台',esc(platformLabel(row.platform) || '—')],['收件时间',esc(displayTime(row.when))],
+    const fields=[['寄回加盟商',esc(venueLabel(row))],['登记后台',esc(platformLabel(row.originPlatform||'RC'))],['使用平台',esc(platformLabel(row.platform) || '—')],['收件时间',esc(displayTime(row.when))],
       ['寄回运单号',esc(row.inbound||'—')],['维修完成时间',esc(displayTime(row.completed))],['返寄时间',esc(displayTime(row.dispatch?.when))],['返寄运单号',esc(row.dispatch?.tracking||'—')],
       ['寄回地址',esc(row.region||'—'),true],['故障或改车说明',esc(row.issue),true],['维修处理结果',esc(row.result||'—'),true]];
     return logisticsCard(esc(row.id),vehicleLabel(row),
@@ -183,7 +184,7 @@ function auditPage(row){
 }
 function businessValues(record){
   const {operator,finishedBy,returnOperator,...fields}=record;
-  return [...Object.values(fields),platformLabel(record.platform)];
+  return [...Object.values(fields),platformLabel(record.platform),platformLabel(record.originPlatform||'RC'),platformLabel(record.venuePlatform),platformLabel(record.vehiclePlatform)];
 }
 const isBusinessAudit=row=>row.action!=='更新员工名单'&&row.code!=='员工管理';
 function auditTime(value){
@@ -207,7 +208,7 @@ function isRiskAudit(row){
   return Boolean(row.risk)||/^(点击删除|删除)/.test(row.action);
 }
 function auditTabs(){
-  const audit=data.audit.filter(isBusinessAudit);
+  const audit=data.audit.filter(row=>isBusinessAudit(row)&&platformMatch(row));
   const count=audit.filter(isRiskAudit).length;
   return '<div class="audit-tabs" role="group" aria-label="操作记录分类">'+
     [['normal','正常操作',audit.length-count],['risk','风险操作',count]].map(([type,label,total])=>
@@ -217,7 +218,7 @@ function auditTabs(){
 function auditTimeline(){
   const groups=new Map();
   for(const [index,row] of data.audit.entries()){
-    if(!isBusinessAudit(row)||isRiskAudit(row)!==(auditFilter==='risk'))continue;
+    if(!isBusinessAudit(row)||!platformMatch(row)||isRiskAudit(row)!==(auditFilter==='risk'))continue;
     const {key,label}=auditWeek(row.at);
     if(!groups.has(key))groups.set(key,{index,label,rows:[]});
     groups.get(key).rows.push(row);
@@ -230,7 +231,7 @@ function auditCards(cards){
   return cards.length?'<div class="logistics-cards audit-cards">'+cards.join('')+'</div>':'<p class="empty">暂无符合条件的记录</p>';
 }
 function auditRecordCard(row,actions='',extra=''){
-  const fields=[['操作人员',esc(row.operator||'—')],['操作页面',esc(auditPage(row))],['关联编号',esc(row.customCode||row.code||'—')],
+  const fields=[['操作人员',esc(row.operator||'—')],['登记后台',esc(platformLabel(row.originPlatform||'RC'))],['操作页面',esc(auditPage(row))],['关联编号',esc(row.customCode||row.code||'—')],
     ...(row.customCode&&row.customCode!==row.code?[['系统编号',esc(row.code||'—')]]:[]),
     ['操作明细','<span class="audit-text">'+esc(row.detail||'—')+'</span>',true]];
   return logisticsCard(esc(row.action),auditTime(row.at),(isRiskAudit(row)?pill('风险行为','warn'):'')+extra,fields,actions);
@@ -240,7 +241,7 @@ function auditWeekDetail(index){
   if(!selected||!isBusinessAudit(selected))return;
   const week=auditWeek(selected.at);
   const risk=isRiskAudit(selected);
-  const rows=data.audit.filter(row=>isBusinessAudit(row)&&isRiskAudit(row)===risk&&auditWeek(row.at).key===week.key).sort((a,b)=>auditTime(b.at).localeCompare(auditTime(a.at)));
+  const rows=data.audit.filter(row=>isBusinessAudit(row)&&platformMatch(row)&&isRiskAudit(row)===risk&&auditWeek(row.at).key===week.key).sort((a,b)=>auditTime(b.at).localeCompare(auditTime(a.at)));
   const heading='<dl class="audit-meta"><div><dt>周日期范围（北京时间）</dt><dd>'+esc(week.label)+'</dd></div><div><dt>操作数量</dt><dd>'+rows.length+' 条</dd></div></dl>';
   openModal(risk?'每周风险操作详情':'每周正常操作详情',heading+auditCards(rows.map(row=>auditRecordCard(row))));
 }
@@ -276,9 +277,9 @@ function renderGlobal(){
     const current=active(id);
     const history=records.filter(row=>row.device===id).map(row=>{
       const period=row.date+(row.end?' 至 '+row.end:'');
-      return esc([row.partner,platformLabel(row.platform),period].filter(Boolean).join(' · '));
+      return esc([venueLabel(row),platformLabel(row.platform),period].filter(Boolean).join(' · '));
     }).join('<br>');
-    return [id,link(name,'history:'+id),esc(current?.partner||'—'),esc(platformLabel(current?.platform)||'—'),current?'使用中':'闲置',history||'—'];
+    return [id,link(name,'history:'+id),esc(venueLabel(current)||'—'),esc(platformLabel(current?.platform)||'—'),current?'使用中':'闲置',history||'—'];
   });
   output.innerHTML=(products.length?panel('配件商品',productCards(products),'','global'):'')+
     (platforms.length?panel('平台名单',show(platforms.map(code=>[esc(platformLabel(code))]),['平台名称']),'','global'):'')+
@@ -421,7 +422,7 @@ function repairMaterialRows(row,source,showPrice=true){
 function repairView(id,readOnly=false){
   const row=liveRepairs().find(item=>item.id===id);
   if(!row)return;
-  const details=[['车辆',vehicleLabel(row)],['使用平台',platformLabel(row.platform)||'—'],['寄回场地 / 加盟商',row.partner],['寄回地址',row.region||'—'],
+  const details=[['车辆',vehicleLabel(row)],['使用平台',platformLabel(row.platform)||'—'],['寄回场地 / 加盟商',venueLabel(row)],['登记后台',platformLabel(row.originPlatform||'RC')],['寄回地址',row.region||'—'],
     ['收件时间',displayTime(row.when)],['寄回运单号',row.inbound||'—'],['故障描述',row.issue],
     ['维修完成时间',displayTime(row.completed)],['维修处理结果',row.result||'—']];
   const fields='<dl class="audit-meta">'+details.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';
@@ -432,7 +433,7 @@ function repairView(id,readOnly=false){
   const materials='<div class="repair-materials">'+panel('库存配件',repairMaterialRows(row,'stock'),stockAction)+
     panel('自购配件',repairMaterialRows(row,'self'),selfAction)+'</div>';
   const dispatch=row.dispatch;
-  const delivery=dispatch?show([[esc(displayTime(dispatch.when)),esc(dispatch.partner),esc(dispatch.region||'—'),esc(dispatch.carrier),esc(dispatch.tracking||'—'),esc(dispatch.note||'—')]],
+  const delivery=dispatch?show([[esc(displayTime(dispatch.when)),esc(venueLabel(dispatch)),esc(dispatch.region||'—'),esc(dispatch.carrier),esc(dispatch.tracking||'—'),esc(dispatch.note||'—')]],
     ['返寄时间','收货方','收货地址','承运商','运单号','备注']):'<p class="empty">'+(row.completed?'维修已完成，等待返寄。':'维修完成后可登记返寄。')+'</p>';
   const dispatchAction=!readOnly&&row.completed&&!dispatch?button('登记维修返寄','repairDispatch:'+id,true):'';
   openModal('维修单 · '+id,share+fields+materials+actions+panel('返寄物流',delivery,dispatchAction));
@@ -452,5 +453,5 @@ function repairShare(id){
 }
 function history(id){
   const rows=data.history.filter(row=>row.device===id).sort(byDate);
-  openModal(esc(device(id)?.[1]||id)+' · '+esc(id),show(rows.map(row=>[esc(row.partner),esc(platformLabel(row.platform)||'—'),esc(row.date),esc(row.end||'使用中'),esc(row.note||'—')]),['加盟商','使用平台','开始日期','归还日期','备注'])+ '<div class="section-head"><h2>操作记录</h2></div>'+auditTable(data.audit.filter(row=>row.code===id||row.linkedDevice===id)));
+  openModal(esc(device(id)?.[1]||id)+' · '+esc(id),show(rows.map(row=>[esc(venueLabel(row)),esc(platformLabel(row.platform)||'—'),esc(row.date),esc(row.end||'使用中'),esc(row.note||'—')]),['加盟商','使用平台','开始日期','归还日期','备注'])+ '<div class="section-head"><h2>操作记录</h2></div>'+auditTable(data.audit.filter(row=>row.code===id||row.linkedDevice===id)));
 }
