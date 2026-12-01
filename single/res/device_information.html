@@ -930,6 +930,18 @@ user023968912_80039"></textarea>
           <div id="wifiHistoryBox" style="display:none;position:fixed;inset:0;z-index:10020;background:rgba(15,23,42,.52);align-items:center;justify-content:center;padding:20px;"></div>
         </div>
 <div class="cmd-group cmd-group-full">
+  <div class="cmd-group-title">电压回传地址变更</div>
+  <div class="tip-box">将当前设备的电压数据发送到下方地址。点“恢复默认”可切回设备的默认回传地址。</div>
+  <div class="row-1">
+    <label class="muted" for="cmd_voltage_upload_url">电压回传地址</label>
+    <input id="cmd_voltage_upload_url" type="url" value="http://rcwulian.cn/app/dump/dump_post.php" />
+  </div>
+  <div class="actions">
+    <button class="edit-btn" type="button" data-send="voltage_url">发送电压回传地址</button>
+    <button class="edit-btn secondary" type="button" data-send="voltage_reset">恢复默认</button>
+  </div>
+</div>
+<div class="cmd-group cmd-group-full">
   <div class="cmd-group-title">摄像头 OTA 升级</div>
   <div class="row">
     <div class="row-1">
@@ -1029,6 +1041,7 @@ user023968912_80039"></textarea>
     const cCaptureUploadUrl = document.getElementById('cmd_capture_upload_url');
     const cWifiEssid = document.getElementById('cmd_wifi_essid');
     const cWifiPasswd = document.getElementById('cmd_wifi_passwd');
+    const cVoltageUploadUrl = document.getElementById('cmd_voltage_upload_url');
 
     const cOtaVer = document.getElementById('cmd_ota_ver');
     const cOtaUrl = document.getElementById('cmd_ota_url');
@@ -1180,6 +1193,7 @@ function openControlModal(row) {
   cOtaForce.value = '0';
   cHardwareOtaUrl.value = 'https://rcwulian.cn/OTA/zxb.bin';
   cCustomMessage.value = '';
+  cVoltageUploadUrl.value = cVoltageUploadUrl.defaultValue;
   refreshCaptureUploadUrl();
   document.getElementById('wifiHistoryBox').style.display = 'none';
   document.getElementById('otaHistoryBox').style.display = 'none';
@@ -1213,11 +1227,31 @@ async function sendDeviceCommandByType(type, triggerBtn = null) {
     return;
   }
 
-  const message = buildCommandText(type);
-
-  if (!message) {
-    showToast(type === 'custom' ? '请输入自定义命令' : '指令生成失败');
-    return;
+  const fd = new URLSearchParams({room_id, from_user_id, command_type: type});
+  const headers = {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'};
+  if (type === 'voltage_url' || type === 'voltage_reset') {
+    const deviceId = String(currentControlRow?.device_id ?? '');
+    if (!deviceId.trim()) {
+      showToast('当前设备缺少设备编号，请刷新列表后重试');
+      return;
+    }
+    fd.set('device_id', deviceId);
+    headers['X-Requested-With'] = 'XMLHttpRequest';
+    if (type === 'voltage_url') {
+      const address = cVoltageUploadUrl.value;
+      if (!/^https?:\/\/[^/]/i.test(address) || /[#\\\s\x00-\x1f\x7f]/.test(address) || !cVoltageUploadUrl.validity.valid) {
+        showToast('请输入完整的 HTTP 或 HTTPS 地址，地址中不能含空格或 #');
+        return;
+      }
+      fd.set('voltage_url', address);
+    }
+  } else {
+    const message = buildCommandText(type);
+    if (!message) {
+      showToast(type === 'custom' ? '请输入自定义命令' : '指令生成失败');
+      return;
+    }
+    fd.set('message', message);
   }
 
   let oldText = '';
@@ -1232,17 +1266,9 @@ async function sendDeviceCommandByType(type, triggerBtn = null) {
   }
 
   try {
-    const fd = new URLSearchParams();
-    fd.append('room_id', room_id);
-    fd.append('from_user_id', from_user_id);
-    fd.append('message', message);
-    fd.append('command_type', type);
-
     const resp = await fetch(CONTROL_API, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
-      },
+      headers,
       body: fd.toString(),
       credentials: 'include'
     });
@@ -1265,6 +1291,8 @@ const successTextMap = {
   custom: '自定义命令已发送',
   capture: '抓图上传已发送',
   wifi: 'WIFI设置已发送',
+  voltage_url: '电压回传地址变更指令已发送',
+  voltage_reset: '电压回传地址恢复默认指令已发送',
   ota: '摄像头 OTA 升级已发送',
   hardware_ota: '硬件 OTA 升级指令已发送'
 };

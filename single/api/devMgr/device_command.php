@@ -140,10 +140,54 @@ if ($commandType === 'mcn_voltage_platform') {
         json_out(500, '平台操作暂不可用，请稍后重试');
     }
 }
-// 原始命令也必须遵守平台切换的账号、车辆归属与查流校验。
-if (in_array($commandType, ['voltage_url', 'voltage_reset'], true)
-    || (substr(ltrim($message), 0, 1) !== '{' && stripos($message, '+VU#') !== false)) {
-    json_out(403, '请使用 MCN 车辆调配中的「切换平台」操作');
+// 摄像管理使用当前选中的摄像头，车辆调配继续通过上面的 MCN 专用入口。
+if (in_array($commandType, ['voltage_url', 'voltage_reset'], true)) {
+    if (!empty($adminUser['session_expires']) && strtotime($adminUser['session_expires']) <= time()) {
+        json_out(1001, '登录已过期，请重新登录');
+    }
+    if (!empty($adminUser['is_mcn'])) {
+        json_out(403, '机构账号请在「车辆调配 → 切换平台」中操作');
+    }
+    if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
+        json_out(403, '请从摄像管理的设备控制窗口操作');
+    }
+    $menu = $database->query(
+        "SELECT id FROM admin_menus
+         WHERE (TRIM(BOTH '/' FROM jump) IN ('iframe/link/device_information', 'res/device_information.html')
+                OR name = 'device_information' OR title = '摄像管理')
+           AND FIND_IN_SET(?, REPLACE(role_ids, ' ', '')) > 0 LIMIT 1",
+        [(int)$adminUser['role_id']]
+    );
+    if ($menu === false) json_out(500, '读取摄像管理权限失败');
+    if (!$menu) json_out(403, '当前账号没有摄像管理权限');
+
+    $deviceId = $_POST['device_id'] ?? '';
+    if (!is_string($deviceId) || trim($deviceId) === '' || $roomId === '') {
+        json_out(400, '请重新选择摄像头');
+    }
+    $cameras = $database->query(
+        'SELECT device_id, room_id FROM device_information WHERE room_id = ? LIMIT 2',
+        [$roomId]
+    );
+    if ($cameras === false) json_out(500, '查询摄像头失败');
+    if (count($cameras) !== 1 || (string)$cameras[0]['device_id'] !== $deviceId) {
+        json_out(409, '摄像头和房间的绑定已变更或重复，请刷新后再操作');
+    }
+
+    $roomId = (string)$cameras[0]['room_id'];
+    $fromUserId = 'server_bot_1';
+    $toUserIds = [];
+    $message = '+VU#RESET-';
+    if ($commandType === 'voltage_url') {
+        $url = $_POST['voltage_url'] ?? '';
+        if (!is_string($url) || !preg_match('~^https?://~i', $url)
+            || preg_match('/[\x00-\x20\x7f#]/', $url) || strpos($url, '\\') !== false || !filter_var($url, FILTER_VALIDATE_URL)) {
+            json_out(400, '请输入完整的 HTTP 或 HTTPS 电压回传地址，地址中不能包含空格或 #');
+        }
+        $message = '+VU#' . $url . '-';
+    }
+} elseif (substr(ltrim($message), 0, 1) !== '{' && stripos($message, '+VU#') !== false) {
+    json_out(403, '请使用摄像管理的电压回传按钮或车辆调配中的「切换平台」操作');
 }
 
 // 反转快捷按钮复用现有 ZEGO 原始命令通道，发送前重新核对当前房间车型。
