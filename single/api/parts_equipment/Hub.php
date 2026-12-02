@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/ShipmentDirectory.php';
+
 function partsSnapshot(mysqli $connection): array
 {
     $row = partsRows($connection, 'SELECT revision, state_json FROM rc_parts_equipment_state WHERE id = 1')[0] ?? null;
@@ -26,7 +28,7 @@ function partsPlatformCode(array $fields, string $key): string
 function partsLookupResults(mysqli $connection, array $request): array
 {
     $type = PartsEquipmentLedger::text($request, 'lookup', 20, '查询类型', true);
-    if (!in_array($type, ['vehicles', 'venues'], true)) {
+    if (!in_array($type, ['vehicles', 'venues', 'venueVehicles'], true)) {
         throw new PartsEquipmentError('查询类型无效。', 422);
     }
     $query = PartsEquipmentLedger::text($request, 'q', 160, '搜索内容');
@@ -34,6 +36,17 @@ function partsLookupResults(mysqli $connection, array $request): array
     $connected = partsConnectedPlatforms();
     if ($platform !== '' && !in_array($platform, $connected, true)) {
         throw new PartsEquipmentError('该平台尚未接入查询。', 422);
+    }
+    if ($type === 'venueVehicles') {
+        if ($platform === '') {
+            throw new PartsEquipmentError('请先选择车辆所在平台。', 422);
+        }
+        $rows = partsShipmentDirectory($connection, $platform, ['venueId'=>$query]);
+        foreach ($rows as &$row) {
+            $row['platform'] = $platform;
+        }
+        unset($row);
+        return ['ok'=>true, 'items'=>$rows];
     }
     $sources = $platform === '' ? $connected : [$platform];
     $items = [];
@@ -116,7 +129,7 @@ function partsResolveVenue(mysqli $connection, array $fields, array $old, string
     return $fields;
 }
 
-function partsResolveVehicle(mysqli $connection, array $fields, array $old, string $origin): array
+function partsResolveVehicle(mysqli $connection, array $fields, array $old, string $origin, bool $crossPlatformIntake = false): array
 {
     $serial = PartsEquipmentLedger::text($fields, 'device', 100, '车辆序列号');
     if ($serial === '') {
@@ -126,7 +139,7 @@ function partsResolveVehicle(mysqli $connection, array $fields, array $old, stri
     $selected = partsPlatformCode($fields, 'vehiclePlatform');
     $oldSource = ($old['vehiclePlatform'] ?? '') ?: (($old['platform'] ?? '') ?: 'RC');
     $source = $selected !== '' ? $selected : ($business !== '' ? $business : $origin);
-    if ($selected !== '' && $business !== '' && $business !== $selected) {
+    if (!$crossPlatformIntake && $selected !== '' && $business !== '' && $business !== $selected) {
         throw new PartsEquipmentError('车辆所属平台与使用平台不一致，请重新选择车辆。', 422);
     }
 
@@ -156,24 +169,113 @@ function partsResolveVehicle(mysqli $connection, array $fields, array $old, stri
             if ($selected !== '' || $business === '') {
                 throw new PartsEquipmentError('请重新选择该平台的车辆，或选定使用平台后手填序列号。', 422);
             }
-            if (!preg_match('/^[0-9A-Za-z][0-9A-Za-z._-]{0,99}$/D', $serial) || preg_match('/^SB-\d+$/iD', $serial)) {
-                throw new PartsEquipmentError('请从搜索结果中选择车辆，或填写车辆序列号。', 422);
-            }
+            partsCheckTypedVehicleSerial($serial);
         }
     }
     $fields['platform'] = $business !== '' ? $business : $source;
     return $fields;
 }
 
+function partsCheckTypedVehicleSerial(string $serial): void
+{
+    if (!preg_match('/^[0-9A-Za-z][0-9A-Za-z._-]{0,99}$/D', $serial) || preg_match('/^SB-\d+$/iD', $serial)) {
+        throw new PartsEquipmentError('请从搜索结果中选择车辆，或填写车辆序列号。', 422);
+    }
+}
+
+function partsResolveShipmentList(mysqli $connection, array $fields, array $old, string $origin): array
+{
+    $items = $fields['vehicles'];
+    if (!is_array($items) || array_values($items) !== $items) {
+        throw new PartsEquipmentError('发货车辆列表无效，请重新选车。', 422);
+    }
+    $business = partsPlatformCode($fields, 'platform');
+    $recipient = $fields['rcVenuePlatform'] ?? '';
+    if ($recipient !== '' && $business !== '' && $business !== $recipient
+        && !(($old['platform'] ?? '') === $business && ($old['venuePlatform'] ?? 'RC') === $recipient
+            && (int)($old['venueId'] ?? 0) === $fields['rcVenueId'])) {
+        throw new PartsEquipmentError('请选择收货平台对应的加盟商场地。', 422);
+    }
+    $business = $business ?: $recipient;
+    $previous = [];
+    foreach (PartsEquipmentLedger::shipmentVehicles($old) as $vehicle) {
+        $previous[$vehicle['vehiclePlatform'] . '/' . strtoupper($vehicle['device'])] = $vehicle;
+    }
+    $vehicles = $pending = [];
+    foreach ($items as $item) {
+        if (!is_array($item)) {
+            throw new PartsEquipmentError('请选择有效的发货车辆。', 422);
+        }
+        $serial = PartsEquipmentLedger::text($item, 'device', 100, '车辆序列号', true);
+        $linked = partsPlatformCode($item, 'vehiclePlatform');
+        $manual = partsPlatformCode($item, 'manualPlatform');
+        $source = $linked ?: ($manual ?: ($business ?: $origin));
+        $key = $source . '/' . strtoupper($serial);
+        if (isset($vehicles[$key])) {
+            throw new PartsEquipmentError('车辆 ' . $source . ' · ' . $serial . ' 已在本单中，请勿重复添加。', 422);
+        }
+        if (isset($previous[$key]) && (!empty($previous[$key]['vehicleLinked']) || $linked === '')) {
+            // Retained members keep the provenance recorded on the original document.
+            $vehicles[$key] = $previous[$key];
+            continue;
+        }
+        $allowManual = $linked === '' && ($manual !== '' || $business !== '');
+        $vehicles[$key] = ['device'=>$serial, 'deviceName'=>'', 'vehiclePlatform'=>$source, 'vehicleLinked'=>false];
+        // Earlier clients allowed a typed serial even on platforms without a live directory.
+        if ($allowManual && $source !== 'RC') {
+            partsCheckTypedVehicleSerial($serial);
+            continue;
+        }
+        $pending[$source][$key] = ['serial'=>$serial, 'manual'=>$allowManual, 'expectedVenue'=>$item['sourceVenueId'] ?? null];
+    }
+    foreach ($pending as $source => $selection) {
+        foreach (partsShipmentDirectory($connection, $source, ['serials'=>array_column($selection, 'serial')]) as $row) {
+            $key = $source . '/' . strtoupper((string)$row['serial_number']);
+            if (!isset($selection[$key])) continue;
+            $venueId = (int)($row['venue_id'] ?? 0);
+            $expected = $selection[$key]['expectedVenue'];
+            if ($expected !== null && ((!is_string($expected) && !is_int($expected)) || (string)$expected !== (string)$venueId)) {
+                throw new PartsEquipmentError('车辆 ' . $source . ' · ' . $row['serial_number'] . ' 的来源场地已变更，请移除后重新选择。', 422);
+            }
+            $name = trim((string)($row['name'] ?? ''));
+            $vehicles[$key] = ['device'=>$row['serial_number'], 'deviceName'=>$name !== '' ? $name : (string)($row['share_name'] ?? ''),
+                'vehiclePlatform'=>$source, 'vehicleLinked'=>true, 'sourceVenueId'=>$venueId, 'sourceVenueName'=>trim((string)($row['venue_name'] ?? ''))];
+            unset($selection[$key]);
+        }
+        foreach ($selection as $missing) {
+            if (!$missing['manual']) {
+                throw new PartsEquipmentError('在 ' . $source . ' 找不到车辆 ' . $missing['serial'] . '，请重新选择后保存。', 422);
+            }
+            partsCheckTypedVehicleSerial($missing['serial']);
+        }
+    }
+    $fields['platform'] = $business ?: ($items ? (($old['platform'] ?? '') ?: $origin) : '');
+    $fields['rcShipmentVehicles'] = array_values($vehicles);
+    return $fields;
+}
+
 function partsResolveReferences(mysqli $connection, string $action, array $fields, array $old, string $origin): array
 {
-    unset($fields['rcVenueId'], $fields['rcVenuePlatform'], $fields['rcVehiclePlatform'], $fields['vehicleName'], $fields['storedImage']);
-    $venueActions = ['out', 'use', 'editMove', 'traceFollowup', 'ship', 'editShip', 'repair', 'editRepair', 'companyReturn', 'repairDispatch', 'assign', 'editPartner'];
+    unset($fields['rcVenueId'], $fields['rcVenuePlatform'], $fields['rcVehiclePlatform'], $fields['rcShipmentVehicles'], $fields['vehicleName'], $fields['storedImage']);
+    $venueActions = ['out', 'use', 'editMove', 'traceFollowup', 'ship', 'editShip', 'dispatchReturn', 'repair', 'editRepair', 'companyReturn', 'repairDispatch', 'assign', 'editPartner'];
     if (in_array($action, $venueActions, true)) {
         $fields = partsResolveVenue($connection, $fields, $old, $origin);
     }
-    if (in_array($action, ['ship', 'editShip', 'repair', 'editRepair', 'companyReturn'], true)) {
-        $fields = partsResolveVehicle($connection, $fields, $old, $origin);
+    if (in_array($action, ['ship','editShip'], true) && empty($old['returnId'])) {
+        if (!array_key_exists('vehicles', $fields)) {
+            if (count(PartsEquipmentLedger::shipmentVehicles($old)) > 1) {
+                throw new PartsEquipmentError('此发货单含多辆车，请刷新页面后再修改。', 422);
+            }
+            $serial = PartsEquipmentLedger::text($fields, 'device', 100, '车辆序列号');
+            $source = partsPlatformCode($fields, 'vehiclePlatform');
+            $fields['vehicles'] = $serial === '' ? [] : [['device'=>$serial, 'vehiclePlatform'=>$source]];
+            if ($source !== '' && empty($fields['platform']) && empty($fields['rcVenuePlatform'])) {
+                $fields['platform'] = $source;
+            }
+        }
+        $fields = partsResolveShipmentList($connection, $fields, $old, $origin);
+    } elseif (in_array($action, ['repair', 'editRepair', 'companyReturn'], true)) {
+        $fields = partsResolveVehicle($connection, $fields, $old, $origin, true);
     }
     return $fields;
 }
@@ -243,7 +345,7 @@ function partsApply(mysqli $connection, array $account, array $input): array
             throw new PartsEquipmentError($conflict, 409);
         }
         $connection->commit();
-        return ['ok' => true, 'revision' => $snapshot['revision'] + 1, 'state' => $ledger->view(), 'recordId' => $audit['code']];
+        return ['ok' => true, 'revision' => $snapshot['revision'] + 1, 'state' => $ledger->view($action === 'exportBackup'), 'recordId' => $audit['code']];
     } catch (Throwable $exception) {
         $connection->rollback();
         throw $exception;

@@ -1,14 +1,35 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/Recovery.php';
+require_once __DIR__ . '/RiskReview.php';
+
 final class PartsEquipmentError extends RuntimeException
 {
 }
 
 final class PartsEquipmentLedger
 {
+    use PartsEquipmentRecovery, PartsEquipmentRiskReview;
+
     public const PLATFORMS = ['RC', 'KWX', 'XH', 'XX', 'DR', 'XHQ'];
     public const INBOUND_SOURCES = ['网购'];
+
+    private const CANCELLATIONS = [
+        'deletePart' => ['parts', '配件', 'stock'],
+        'deleteDevice' => ['devices', '台账设备', 'usage'],
+        'deleteMove' => ['moves', '出入库', 'moves'],
+        'deleteShipment' => ['shipments', '发货', 'shipping'],
+        'deleteRepair' => ['repairs', '维修', 'repairs'],
+        'deleteCompanyReturn' => ['returns', '寄回留存', 'repairs'],
+        'deleteCatalog' => ['products', '配件商品', 'products'],
+    ];
+
+    private const EDIT_LISTS = [
+        'edit'=>'parts', 'editProduct'=>'parts', 'editCatalog'=>'products', 'editMove'=>'moves',
+        'editShip'=>'shipments', 'editRepair'=>'repairs', 'editReturnMark'=>'returns',
+        'editDevice'=>'devices', 'editPartner'=>'history', 'editPlatform'=>'history',
+    ];
 
     private $data;
     private $zone;
@@ -20,7 +41,7 @@ final class PartsEquipmentLedger
             'parts', 'products', 'devices', 'moves', 'history', 'shipments',
             'repairs', 'returns', 'audit', 'deletedParts', 'deletedDevices', 'sequence',
         ], []);
-        $this->data = array_replace($empty, $data);
+        $this->data = array_replace($empty + ['riskRestoreEnabled' => true], $data);
         $this->zone = new DateTimeZone('Asia/Shanghai');
     }
 
@@ -29,16 +50,112 @@ final class PartsEquipmentLedger
         return $this->data;
     }
 
-    public function view(): array
+    public function view(bool $fullBackup = false): array
     {
         $view = $this->data;
         unset($view['sequence']);
         foreach (['moves', 'shipments', 'returns', 'repairs', 'history', 'audit', 'products'] as $list) {
             $view[$list] = array_map([self::class, 'platformDefaults'], $view[$list]);
         }
+        foreach ($this->recoveryEntries() as $index => $metadata) {
+            $view['audit'][$index] = array_replace($view['audit'][$index], $metadata);
+        }
+        foreach ($view['audit'] as &$entry) {
+            if (!$fullBackup) unset($entry['editUndo']);
+        }
+        unset($entry);
+        $this->describePartCancellations($view['audit']);
         $view['platforms'] = self::PLATFORMS;
         $view['inboundSources'] = self::INBOUND_SOURCES;
         return $view;
+    }
+
+    // Catalog identity is retained after cancellation. Stock in the current catalog is
+    // never substituted for a missing cancellation-time quantity.
+    private static function partIdentity(array $row): array
+    {
+        $identity = [];
+        foreach ([1 => 'name', 2 => 'unit', 6 => 'customCode', 9 => 'spec'] as $index => $field) {
+            if (isset($row[$index]) && is_scalar($row[$index])) {
+                $identity[$field] = (string)$row[$index];
+            }
+        }
+        return $identity;
+    }
+
+    private static function recordedPartFields(array $fields, bool $includeStock): array
+    {
+        $labels = ['名称'=>'name', '规格'=>'spec', '单位'=>'unit', '关联编号'=>'customCode'];
+        if ($includeStock) {
+            $labels += ['数量'=>'quantity', '低库存预警值'=>'minimum'];
+        }
+        $values = [];
+        foreach ($labels as $label => $field) {
+            if (isset($fields[$label]) && is_scalar($fields[$label])) {
+                $values[$field] = (string)$fields[$label];
+            }
+        }
+        return $values;
+    }
+
+    private function describePartCancellations(array &$audit): void
+    {
+        $parts = array_column($this->data['parts'], null, 0);
+        $deletedParts = array_fill_keys($this->data['deletedParts'], true);
+        $archives = $history = [];
+        foreach ($audit as $row) {
+            if (!empty($row['restoredKey']) && !empty($row['partArchive'])) {
+                $archives[$row['restoredKey']] = ['source'=>'archive', 'asOf'=>$row['at'] ?? ''] + $row['partArchive'];
+            }
+        }
+        // Stored newest first, including when several events share a timestamp.
+        $count = count($audit);
+        for ($i = $count - 1; $i >= 0; $i--) {
+            $row = $audit[$i];
+            $id = $row['code'] ?? '';
+            if (in_array($row['action'] ?? '', ['新增配件', '修改配件', '编辑配件'], true) && $id !== '') {
+                $fields = self::recordedPartFields($row['input'] ?? [], false);
+                if ($fields || !empty($row['detail'])) {
+                    $history[$id] = ['source'=>'history', 'asOf'=>$row['at'] ?? '', 'historyAction'=>$row['action'],
+                        'historyDetail'=>$row['detail'] ?? ''] + $fields;
+                }
+                continue;
+            }
+            if (self::cancellationType($row) !== 'deletePart') {
+                continue;
+            }
+            $snapshot = self::recordedPartFields($row['previous'] ?? [], true);
+            if (!isset($snapshot['customCode']) && isset($row['customCode']) && is_scalar($row['customCode'])) {
+                $snapshot['customCode'] = (string)$row['customCode'];
+            }
+            if (isset($snapshot['name']) && $snapshot['name'] !== '') {
+                $audit[$i]['partAudit'] = ['systemId'=>$id, 'source'=>'snapshot'] + $snapshot;
+                continue;
+            }
+            $key = 'R-' . ($count - $i);
+            if (isset($archives[$key])) {
+                $evidence = $archives[$key];
+            } elseif (!empty($row['restoreKey']) && isset($parts[$id])) {
+                $evidence = ['source'=>'archive'] + self::partIdentity($parts[$id]);
+            } elseif (isset($history[$id])) {
+                $evidence = $history[$id];
+            } elseif (isset($parts[$id]) && !isset($deletedParts[$id])) {
+                $evidence = ['source'=>'current'] + self::partIdentity($parts[$id]);
+            } else {
+                $evidence = ['source'=>'missing'];
+            }
+            if ($snapshot) {
+                $reference = array_diff_key($evidence, $snapshot);
+                if (isset($evidence['name']) && $evidence['name'] !== '') {
+                    $reference['name'] = $evidence['name'];
+                }
+                $evidence = ['source'=>'snapshot'] + $snapshot;
+                if (array_intersect_key($reference, array_flip(['name', 'spec', 'unit', 'customCode', 'historyDetail']))) {
+                    $evidence['reference'] = $reference;
+                }
+            }
+            $audit[$i]['partAudit'] = ['systemId'=>$id] + $evidence;
+        }
     }
 
     // V1 records were all created in RC. Only RC venues could be linked by ID.
@@ -397,12 +514,132 @@ final class PartsEquipmentLedger
         return ['补记耗材使用', $id, $qty . ' · ' . $purpose . ' · ' . $relatedRepair, $device];
     }
 
+    private function returnShipments(): array
+    {
+        $links = [];
+        foreach ($this->data['shipments'] as $shipment) {
+            if (empty($shipment['deleted']) && !empty($shipment['returnId'])) {
+                $links[$shipment['returnId']] = $shipment;
+            }
+        }
+        return $links;
+    }
+
+    private static function sameVehicle(array $left, array $right): bool
+    {
+        $source = static function (array $row): string {
+            return ($row['vehiclePlatform'] ?? '') ?: (($row['platform'] ?? '') ?: 'RC');
+        };
+        return $source($left) === $source($right) && strcasecmp((string)($left['device'] ?? ''), (string)($right['device'] ?? '')) === 0;
+    }
+
+    public static function shipmentVehicles(array $row): array
+    {
+        if (isset($row['vehicles'])) {
+            return $row['vehicles'];
+        }
+        if (($row['device'] ?? '') === '') {
+            return [];
+        }
+        return [['device'=>$row['device'], 'deviceName'=>$row['deviceName'] ?? '',
+            'vehiclePlatform'=>($row['vehiclePlatform'] ?? '') ?: (($row['platform'] ?? '') ?: 'RC'),
+            'vehicleLinked'=>$row['vehicleLinked'] ?? (($row['deviceName'] ?? '') !== '')]];
+    }
+
+    private static function shipmentHasVehicle(array $shipment, array $vehicle): bool
+    {
+        foreach (self::shipmentVehicles($shipment) as $member) {
+            if (self::sameVehicle($member, $vehicle)) return true;
+        }
+        return false;
+    }
+
+    private function laterReturn(array $intake): ?array
+    {
+        $next = null;
+        foreach ($this->data['returns'] as $candidate) {
+            if (empty($candidate['deleted']) && self::sameVehicle($intake, $candidate)
+                && [$candidate['when'], $candidate['id']] > [$intake['when'], $intake['id']]
+                && ($next === null || $candidate['when'] < $next['when'])) {
+                $next = $candidate;
+            }
+        }
+        return $next;
+    }
+
+    private function latestReturn(array $vehicle, string $by = '', string $beforeId = ''): ?array
+    {
+        $latest = null;
+        foreach ($this->data['returns'] as $row) {
+            if (empty($row['deleted']) && ($by === '' || $row['when'] <= $by) && self::sameVehicle($row, $vehicle)
+                && ($beforeId === '' || [$row['when'], $row['id']] < [$by, $beforeId])
+                && ($latest === null || [$row['when'], $row['id']] > [$latest['when'], $latest['id']])) {
+                $latest = $row;
+            }
+        }
+        return $latest;
+    }
+
+    // Before transfers had an explicit link, staff could register the next shipment independently.
+    private function legacyShipmentRecorded(array $intake, string $by): bool
+    {
+        if (isset($intake['storageType'])) {
+            return false;
+        }
+        foreach ($this->data['shipments'] as $row) {
+            if (empty($row['deleted']) && empty($row['returnId']) && $row['when'] <= $by
+                && [$row['when'], $row['id']] > [$intake['when'], $intake['id']] && self::shipmentHasVehicle($row, $intake)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function shipment(string $action, string $id, array $fields): array
     {
-        $id = $action === 'editShip' ? $id : '';
+        $editing = $action === 'editShip';
+        $old = $editing ? $this->data['shipments'][$this->index('shipments', $id)] : [];
+        $returnId = $action === 'dispatchReturn' ? $id : ($old['returnId'] ?? '');
         $when = $this->date($fields, 'when', true);
         $items = self::text($fields, 'items', 250, '其他发货内容');
-        $vehicle = $this->vehicle($fields);
+        $links = $this->returnShipments();
+        if ($returnId !== '') {
+            $intake = $this->data['returns'][$this->index('returns', $returnId)];
+            if (isset($links[$returnId]) && (!$editing || $links[$returnId]['id'] !== $id)) {
+                throw new PartsEquipmentError('这条暂存记录已转发，请刷新查看发货单。', 409);
+            }
+            $next = $this->laterReturn($intake);
+            if ($when < $intake['when'] || ($next && $when > $next['when'])) {
+                throw new PartsEquipmentError('转发时间须在本次收件和下一次寄回之间。', 422);
+            }
+            $vehicle = array_intersect_key(self::platformDefaults($intake), array_flip(['device', 'deviceName', 'vehiclePlatform', 'vehicleLinked']));
+            $venuePlatform = $this->platform($fields, 'rcVenuePlatform');
+            $vehicle['platform'] = $this->platform($fields) ?: ($venuePlatform ?: (($intake['platform'] ?? '') ?: $vehicle['vehiclePlatform']));
+            if ($venuePlatform !== '' && $venuePlatform !== $vehicle['platform']) {
+                throw new PartsEquipmentError('请选择收货平台对应的加盟商场地。', 422);
+            }
+        } else {
+            if (!isset($fields['rcShipmentVehicles']) && count(self::shipmentVehicles($old)) > 1) {
+                throw new PartsEquipmentError('此发货单含多辆车，请刷新页面后再修改。', 422);
+            }
+            if (isset($fields['rcShipmentVehicles'])) {
+                $vehicles = $fields['rcShipmentVehicles'];
+                $vehicle = array_intersect_key($vehicles[0] ?? $this->vehicle([]),
+                    array_flip(['device', 'deviceName', 'vehiclePlatform', 'vehicleLinked']));
+                $vehicle['platform'] = $this->platform($fields);
+            } else {
+                $vehicle = $this->vehicle($fields);
+                $vehicles = self::shipmentVehicles($vehicle);
+            }
+            foreach ($vehicles as $member) {
+                if ($editing && $old['when'] === $when && self::shipmentHasVehicle($old, $member)) continue;
+                $intake = $this->latestReturn($member, $when);
+                $departure = $intake ? ($links[$intake['id']]['when'] ?? '') : '';
+                if ($intake && ($departure === '' || $when < $departure) && !$this->legacyShipmentRecorded($intake, $when)) {
+                    throw new PartsEquipmentError('车辆 ' . $member['device'] . ' 正在暂存，请从寄回记录点「发给新加盟商」。', 422);
+                }
+            }
+        }
         $linkedMoves = $fields['stockItems'] ?? [];
         if (!is_array($linkedMoves) || count($linkedMoves) > 100) {
             throw new PartsEquipmentError('请选择有效的出库记录。', 422);
@@ -421,7 +658,7 @@ final class PartsEquipmentLedger
             }
             $seen[$moveId] = true;
             $qty = $this->countField($selection, 'qty', '发货数量');
-            [$shipped, $repaired] = $this->allocated($moveId, $id);
+            [$shipped, $repaired] = $this->allocated($moveId, $editing ? $id : '');
             if ($qty > $move['qty'] - $shipped - $repaired) {
                 throw new PartsEquipmentError('出库单 ' . $moveId . ' 的剩余可发数量不足。', 422);
             }
@@ -433,24 +670,37 @@ final class PartsEquipmentLedger
         }
         $row = $this->partner($fields, true) + $vehicle + [
             'when' => $when,
-            'region' => self::text($fields, 'region', 240, '收货地址', true),
-            'carrier' => self::text($fields, 'carrier', 80, '物流公司', true),
+            'region' => self::text($fields, 'region', 240, '收货地址', $returnId === ''),
+            'carrier' => self::text($fields, 'carrier', 80, '物流公司', $returnId === ''),
             'tracking' => self::text($fields, 'tracking', 80, '运单号', true),
             'note' => self::text($fields, 'note', 200, '备注'),
             'items' => $items,
             'stockItems' => $stockItems,
         ];
         $before = '';
-        if ($action === 'editShip') {
+        $row['vehicles'] = $returnId === '' ? $vehicles : self::shipmentVehicles($vehicle);
+        if ($returnId !== '') {
+            $row['returnId'] = $returnId;
+            if ($editing && $next && ($row['platform'] !== $old['platform'] || $row['venueId'] !== $old['venueId']
+                || $row['venuePlatform'] !== $old['venuePlatform'] || $row['partner'] !== $old['partner'])) {
+                throw new PartsEquipmentError('已有后续寄回记录，无法更改这笔转发的收货方。', 422);
+            }
+        }
+        if ($editing) {
             $index = $this->index('shipments', $id);
-            $old = $this->data['shipments'][$index];
             $before = $old['partner'] . ' · ' . $old['tracking'] . ' → ';
             $this->data['shipments'][$index] = array_replace($old, $row);
         } else {
             $id = $this->nextId('RC-YK-CL-', 8);
             array_unshift($this->data['shipments'], ['id' => $id, 'originPlatform' => $this->originPlatform] + $row);
         }
-        return [$action === 'ship' ? '登记发货' : '修改发货', $id, $before . $row['partner'] . ' · ' . $row['tracking'] . ' · ' . $row['device'], $row['device']];
+        $label = $editing ? '修改发货' : ($returnId !== '' ? '暂存设备转发' : '登记发货');
+        $vehicleSummary = count($row['vehicles']) > 1 ? count($row['vehicles']) . ' 辆车' : $row['device'];
+        $detail = $before . $row['partner'] . ' · ' . $row['tracking'] . ' · ' . $vehicleSummary;
+        if ($returnId !== '') {
+            $detail = '暂存单 ' . $returnId . ' · 原寄回方 ' . $intake['partner'] . ' · 收货方 ' . $detail;
+        }
+        return [$label, $id, $detail, $row['device']];
     }
 
     private function intake(string $action, string $id, array $fields): array
@@ -466,9 +716,20 @@ final class PartsEquipmentLedger
             'note' => self::text($fields, 'note', 200, '备注'),
         ];
         if ($action === 'companyReturn') {
+            $row['storageType'] = $this->storageType($fields);
+            $prior = $this->latestReturn($row);
+            if ($prior) {
+                $previousShip = $this->returnShipments()[$prior['id']] ?? null;
+                if ($when < $prior['when'] || ($previousShip && $when < $previousShip['when'])) {
+                    throw new PartsEquipmentError('本次收件时间不能早于上次暂存转发。', 422);
+                }
+                if (!$previousShip && !$this->legacyShipmentRecorded($prior, $when)) {
+                    throw new PartsEquipmentError('这台设备已在暂存中，暂存单 ' . $prior['id'] . '。', 422);
+                }
+            }
             $id = $this->nextId('RC-YK-CL-', 8);
             array_unshift($this->data['returns'], ['id' => $id, 'originPlatform' => $this->originPlatform] + $row);
-            return ['登记寄回留存', $id, $serial . ' · ' . $row['partner'], $serial];
+            return [$row['storageType'] === 'temporary' ? '登记加盟商寄回暂存' : '登记公司留存', $id, $serial . ' · ' . $row['partner'], $serial];
         }
         foreach ($this->data['repairs'] as $old) {
             if ($old['id'] !== $id && empty($old['deleted']) && empty($old['dispatch'])
@@ -571,6 +832,16 @@ final class PartsEquipmentLedger
         return ['登记维修库存配件', $id, $part[1] . ' · ' . $qty . ' ' . $part[2] . ' · ' . $moveId, $row['device']];
     }
 
+    private function storageType(array $fields): string
+    {
+        // Clients from the first release only had "归公司留存".
+        $type = $fields['storageType'] ?? 'company';
+        if (!in_array($type, ['temporary', 'company'], true)) {
+            throw new PartsEquipmentError('请选择有效的留存标记。', 422);
+        }
+        return $type;
+    }
+
     private function equipment(string $action, string $id, array $fields): array
     {
         if ($action === 'addDevice') {
@@ -628,7 +899,7 @@ final class PartsEquipmentLedger
             throw new PartsEquipmentError('归还日期不能早于领用日期。', 422);
         }
         $entry['end'] = $date;
-        return ['设备归还', $id, $device[1] . ' · ' . $date, $id];
+        return ['设备归还', $id, $device[1] . ' · ' . $entry['partner'] . ' · ' . $date, $id, 'businessPlatform' => $entry['platform'] ?? ''];
     }
 
     private function cancel(string $action, string $id, array $fields): array
@@ -636,19 +907,25 @@ final class PartsEquipmentLedger
         if (self::text($fields, 'confirmDelete', 10, '确认文字') !== '撤销') {
             throw new PartsEquipmentError('请输入「撤销」确认。', 422);
         }
-        $resources = [
-            'deletePart' => ['parts', '配件'],
-            'deleteDevice' => ['devices', '台账设备'],
-            'deleteMove' => ['moves', '出入库'],
-            'deleteShipment' => ['shipments', '发货'],
-            'deleteRepair' => ['repairs', '维修'],
-            'deleteCompanyReturn' => ['returns', '寄回留存'],
-            'deleteCatalog' => ['products', '配件商品'],
-        ];
-        [$list, $label] = $resources[$action];
+        [$list, $label] = self::CANCELLATIONS[$action];
         $index = $this->index($list, $id);
         $row = &$this->data[$list][$index];
         switch ($action) {
+            case 'deleteCompanyReturn':
+                if (isset($this->returnShipments()[$id])) {
+                    throw new PartsEquipmentError('请先撤销关联的转发单，再撤销暂存收件。', 422);
+                }
+                $row['deleted'] = true;
+                break;
+            case 'deleteShipment':
+                if (!empty($row['returnId'])) {
+                    $intake = $this->data['returns'][$this->index('returns', $row['returnId'])];
+                    if ($this->laterReturn($intake)) {
+                        throw new PartsEquipmentError('已有后续寄回，请先处理后续记录。', 422);
+                    }
+                }
+                $row['deleted'] = true;
+                break;
             case 'deletePart':
                 if ($row[4] !== 0) {
                     throw new PartsEquipmentError('库存为零时才可撤下该配件。', 422);
@@ -693,9 +970,10 @@ final class PartsEquipmentLedger
         return ['撤销' . $label, $id, $reason, '', true];
     }
 
-    public function apply(string $action, string $id, array $fields, array $actor): array
+    private function perform(string $action, string $id, array $fields): array
     {
-        $this->originPlatform = $this->platform($actor, 'originPlatform') ?: 'RC';
+        $business = $fields['platform'] ?? '';
+        $input = $fields;
         $page = 'stock';
         if (in_array($action, ['addPart', 'edit', 'editProduct', 'addProduct', 'editCatalog'], true)) {
             $page = in_array($action, ['addProduct', 'editCatalog'], true) ? 'products' : 'stock';
@@ -709,37 +987,299 @@ final class PartsEquipmentLedger
         } elseif ($action === 'traceFollowup') {
             $page = 'usage';
             $event = $this->followup($id, $fields);
-        } elseif (in_array($action, ['ship', 'editShip'], true)) {
+        } elseif (in_array($action, ['ship', 'editShip', 'dispatchReturn'], true)) {
             $page = 'shipping';
             $event = $this->shipment($action, $id, $fields);
+            $input = $this->data['shipments'][$this->index('shipments', $event[1])];
+            $business = $input['platform'];
         } elseif (in_array($action, ['repair', 'editRepair', 'companyReturn'], true)) {
             $page = 'repairs';
             $event = $this->intake($action, $id, $fields);
+            $list = $action === 'companyReturn' ? 'returns' : 'repairs';
+            $input = $this->data[$list][$this->index($list, $event[1])];
+            $business = $input['platform'];
+        } elseif ($action === 'editReturnMark') {
+            $page = 'repairs';
+            $row = &$this->data['returns'][$this->index('returns', $id)];
+            $row['storageType'] = $this->storageType($fields);
+            $row['note'] = self::text($fields, 'note', 200, '备注/故障描述');
+            $event = ['修改寄回留存资料', $id, $row['device'] . ' · ' . $row['partner'], $row['device']];
+            unset($row);
         } elseif (in_array($action, ['finishRepair', 'repairDispatch', 'repairStock', 'repairSelf'], true)) {
             $page = 'repairs';
             $event = $this->repairStep($action, $id, $fields);
+            $business = $this->data['repairs'][$this->index('repairs', $id)]['platform'] ?? '';
         } elseif (in_array($action, ['addDevice', 'editDevice', 'assign', 'return', 'editPartner', 'editPlatform'], true)) {
             $page = 'usage';
             $event = $this->equipment($action, $id, $fields);
+        } elseif (in_array($action, ['exportReturns', 'exportBackup', 'exportPeriod'], true)) {
+            $page = $action === 'exportReturns' ? 'repairs' : 'overview';
+            $event = $this->exportEvent($action, $fields);
+        } elseif ($action === 'restoreRisk') {
+            $event = $this->restoreRisk($id, $fields);
+            $page = $event['page'];
+        } elseif ($action === 'setRiskRestoreEnabled') {
+            $event = $this->setRiskRestoreEnabled($fields);
+            $page = 'staff';
         } else {
-            $cancelPages = [
-                'deletePart' => 'stock', 'deleteDevice' => 'usage', 'deleteMove' => 'moves',
-                'deleteShipment' => 'shipping', 'deleteRepair' => 'repairs',
-                'deleteCompanyReturn' => 'repairs', 'deleteCatalog' => 'products',
-            ];
-            if (!isset($cancelPages[$action])) {
+            if (!isset(self::CANCELLATIONS[$action])) {
                 throw new PartsEquipmentError('操作不可用。', 422);
             }
-            $page = $cancelPages[$action];
+            $page = self::CANCELLATIONS[$action][2];
             $event = $this->cancel($action, $id, $fields);
         }
+        return [$page, $event, $business, $input];
+    }
+
+    public function apply(string $action, string $id, array $fields, array $actor): array
+    {
+        $this->originPlatform = $this->platform($actor, 'originPlatform') ?: 'RC';
+        if ($action === 'reviewRisk') {
+            return $this->reviewRisk($id, $fields, $actor);
+        }
+        $isEdit = isset(self::EDIT_LISTS[$action]);
+        $before = $this->auditSnapshot($action, $id);
+        $original = $isEdit ? $this->editInput($action, $id) : [];
+        [$page, $event, $business, $input] = $this->perform($action, $id, $fields);
         $audit = [
             'at' => (new DateTimeImmutable('now', $this->zone))->format('Y-m-d H:i:s'),
             'page' => $page, 'action' => $event[0], 'code' => $event[1], 'detail' => $event[2],
-            'linkedDevice' => $event[3] ?? '', 'risk' => ($event[4] ?? false) ? '撤销记录' : '',
+            'linkedDevice' => $event[3] ?? '', 'risk' => $isEdit ? '修改记录' : (!empty($event[4]) ? '撤销记录' : ''),
             'operator' => $actor['displayName'], 'operatorId' => $actor['id'], 'originPlatform' => $this->originPlatform,
         ];
+        if (!empty($event[4])) {
+            $audit['previous'] = $before;
+            $audit['cancelAction'] = $action;
+        } elseif ($before) {
+            $after = $this->auditSnapshot($action, $id);
+            foreach (array_keys($before + $after) as $label) {
+                if (($before[$label] ?? '') !== ($after[$label] ?? '')) {
+                    $audit['changes'][$label] = [$before[$label] ?? '', $after[$label] ?? ''];
+                }
+            }
+        }
+        if ($isEdit) {
+            $updated = $this->editInput($action, $id);
+            $changed = [];
+            foreach ($original as $key => $value) {
+                if ($value !== $updated[$key]) $changed[$key] = $value;
+            }
+            if ($changed) {
+                $audit['editUndo'] = ['action'=>$action, 'target'=>$id, 'before'=>$changed, 'afterHash'=>self::editHash($updated)];
+            }
+            $audit['editAction'] = $action;
+        }
+        if ($action === 'restoreRisk') {
+            $audit['restoredKey'] = $id;
+            if (!empty($event['changes'])) $audit['changes'] = $event['changes'];
+            if ($event[0] === '恢复配件') {
+                // Preserve the matching archive's identity before it becomes editable again.
+                $audit['partArchive'] = self::partIdentity($this->data['parts'][$this->index('parts', $event[1])]);
+            }
+        }
+        $business = $event['businessPlatform'] ?? $business;
+        if (isset($event['exportRange'])) {
+            $audit['exportRange'] = $event['exportRange'];
+        }
+        $audit['businessPlatform'] = in_array($business, self::PLATFORMS, true) ? $business : ($before['使用平台'] ?? $this->originPlatform);
+        $audit['input'] = self::auditLabels($input);
         array_unshift($this->data['audit'], $audit);
         return $audit;
+    }
+
+    private static function auditLabels(array $row): array
+    {
+        $labels = ['platform'=>'使用平台', 'when'=>'业务时间', 'date'=>'业务日期', 'name'=>'名称', 'spec'=>'规格',
+            'unit'=>'单位', 'qty'=>'数量', 'minimum'=>'低库存预警值', 'partCode'=>'关联编号', 'part'=>'配件编号',
+            'partner'=>'场地或去向', 'venuePlatform'=>'场地平台', 'device'=>'设备编号', 'deviceName'=>'设备名称',
+            'vehiclePlatform'=>'设备来源平台', 'takenBy'=>'领用人', 'region'=>'地址', 'returnId'=>'来源暂存单',
+            'carrier'=>'物流公司', 'tracking'=>'发货运单', 'inbound'=>'寄回运单', 'issue'=>'故障描述',
+            'note'=>'备注', 'purpose'=>'用途', 'result'=>'维修结果', 'item'=>'自购配件', 'moveId'=>'关联出库',
+            'relatedRepair'=>'关联维修单', 'price'=>'单价', 'serviceFee'=>'维修服务费', 'reason'=>'撤销原因',
+            'items'=>'其他发货内容', 'productPrice'=>'参考价格', 'productUrl'=>'购买链接', 'initialQty'=>'初始库存'];
+        $values = [];
+        if (isset($row['storageType'])) {
+            $values['留存标记'] = $row['storageType'] === 'temporary' ? '加盟商寄回暂存' : '公司留存';
+        }
+        foreach ($labels as $key => $label) {
+            if (isset($row[$key]) && is_scalar($row[$key]) && (string)$row[$key] !== '' && strlen((string)$row[$key]) <= 8000) {
+                $values[$label] = (string)$row[$key];
+            }
+        }
+        if (!empty($row['stockItems']) && is_array($row['stockItems'])) {
+            $items = [];
+            foreach (array_slice($row['stockItems'], 0, 100) as $item) {
+                if (is_array($item) && isset($item['moveId'], $item['qty']) && is_scalar($item['moveId']) && is_scalar($item['qty'])) {
+                    $items[] = $item['moveId'] . ' × ' . $item['qty'];
+                }
+            }
+            $values['随货配件'] = implode('、', $items);
+        }
+        if (!empty($row['vehicles']) && is_array($row['vehicles'])) {
+            $members = [];
+            foreach ($row['vehicles'] as $member) {
+                if (!is_array($member) || !is_string($member['vehiclePlatform'] ?? null)
+                    || !is_string($member['device'] ?? null) || !is_string($member['deviceName'] ?? null)) continue;
+                $description = [$member['vehiclePlatform'], $member['device'], $member['deviceName']];
+                if (isset($member['sourceVenueId'])) {
+                    $venue = (int)$member['sourceVenueId'];
+                    $description[] = $venue ? '来源场地 #' . $venue . ' ' . ($member['sourceVenueName'] ?? '') : '未绑定场地';
+                }
+                $members[] = implode(' · ', array_filter($description, 'strlen'));
+            }
+            if ($members) $values['发货车辆清单'] = implode('、', $members);
+        }
+        return $values;
+    }
+
+    private function auditSnapshot(string $action, string $id): array
+    {
+        $lists = ['edit'=>'parts', 'editProduct'=>'parts', 'deletePart'=>'parts', 'editCatalog'=>'products',
+            'deleteCatalog'=>'products', 'editShip'=>'shipments', 'deleteShipment'=>'shipments', 'editRepair'=>'repairs',
+            'deleteRepair'=>'repairs', 'deleteCompanyReturn'=>'returns', 'editReturnMark'=>'returns', 'editMove'=>'moves', 'deleteMove'=>'moves',
+            'editDevice'=>'devices', 'deleteDevice'=>'devices'];
+        if ($action === 'editPartner' || $action === 'editPlatform') {
+            foreach ($this->data['history'] as $entry) {
+                if ($entry['device'] === $id && $entry['end'] === '') {
+                    return self::auditLabels($entry);
+                }
+            }
+        }
+        if (!isset($lists[$action])) {
+            return [];
+        }
+        $list = $lists[$action];
+        $row = $this->data[$list][$this->index($list, $id)];
+        if ($list === 'returns') {
+            $row += ['storageType'=>'company'];
+        }
+        if ($list === 'devices') {
+            return ['设备编号'=>$row[0], '名称'=>$row[1]];
+        }
+        $identifiers = [];
+        if ($action === 'deletePart') {
+            $identifiers['系统配件编号'] = $id;
+            foreach ([6 => '关联编号', 9 => '规格'] as $position => $label) {
+                if (isset($row[$position])) {
+                    $identifiers[$label] = $row[$position];
+                }
+            }
+        }
+        if ($list === 'parts') {
+            $row = ['name'=>$row[1], 'unit'=>$row[2], 'qty'=>$row[4], 'minimum'=>$row[5], 'partCode'=>$row[6] ?? '',
+                'spec'=>$row[9] ?? '', 'info'=>$row[8] ?? []];
+        }
+        $values = $identifiers + self::auditLabels($row);
+        if ($list === 'repairs') {
+            if (!empty($row['completed'])) {
+                $values['完工时间'] = $row['completed'];
+            }
+            if (!empty($row['dispatch'])) {
+                $sent = $row['dispatch'];
+                $values['返寄记录'] = implode(' · ', array_filter([$sent['when'] ?? '', $sent['partner'] ?? '', $sent['carrier'] ?? '', $sent['tracking'] ?? ''], 'strlen'));
+            }
+            foreach ($row['materials'] ?? [] as $index => $material) {
+                $values['维修用料 ' . ($index + 1)] = implode(' · ', array_filter([
+                    $material['name'] ?? $material['part'] ?? '', trim(($material['qty'] ?? '') . ' ' . ($material['unit'] ?? '')),
+                    $material['moveId'] ?? (($material['source'] ?? '') === 'self' ? '自购' : ''),
+                ], 'strlen'));
+            }
+        }
+        if ($list === 'parts' || $list === 'products') {
+            $info = $row['info'] ?? [];
+            $values['购买链接'] = $info['url'] ?? '';
+            $values['参考价格'] = isset($info['price']) ? number_format($info['price'] / 100, 2, '.', '') : '';
+            $values['商品图片'] = empty($info['image']) ? '' : (strpos($info['image'], 'data:') === 0 ? '已上传' : $info['image']);
+        }
+        return $values;
+    }
+
+    private function exportBounds(array $fields, bool $required): array
+    {
+        $bounds = [];
+        foreach (['start'=>'开始时间', 'end'=>'结束时间'] as $key => $label) {
+            $value = self::text($fields, $key, 16, $label, $required);
+            if ($value !== '') {
+                $date = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $value, $this->zone);
+                if (!$date || $date->format('Y-m-d\TH:i') !== $value) {
+                    throw new PartsEquipmentError('请选择有效的' . $label . '。', 422);
+                }
+            }
+            $bounds[$key] = $value;
+        }
+        if ($bounds['start'] !== '' && $bounds['end'] !== '' && $bounds['start'] > $bounds['end']) {
+            throw new PartsEquipmentError('结束时间不能早于开始时间。', 422);
+        }
+        return $bounds;
+    }
+
+    private function withinExportBounds(string $value, array $bounds): bool
+    {
+        if ($bounds['start'] === '' && $bounds['end'] === '') {
+            return true;
+        }
+        if (!preg_match('~^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$~iD', $value)) {
+            return false;
+        }
+        try {
+            $time = new DateTimeImmutable(str_replace('/', '-', $value), $this->zone);
+        } catch (Exception $e) {
+            return false;
+        }
+        $format = strpos($value, ':') === false ? 'Y-m-d' : 'Y-m-d\TH:i';
+        $minute = $time->setTimezone($this->zone)->format($format);
+        return ($bounds['start'] === '' || $minute >= substr($bounds['start'], 0, strlen($minute)))
+            && ($bounds['end'] === '' || $minute <= substr($bounds['end'], 0, strlen($minute)));
+    }
+
+    private function exportEvent(string $action, array $fields): array
+    {
+        if ($action === 'exportBackup') {
+            return ['导出数据备份', '数据备份与交接', '全部历史 · 全平台业务数据及操作记录'];
+        }
+        if ($action === 'exportPeriod') {
+            $preset = self::text($fields, 'preset', 12, '导出范围', true);
+            $labels = ['today'=>'今日', 'yesterday'=>'昨日', 'custom'=>'自定义时段'];
+            if (!isset($labels[$preset])) {
+                throw new PartsEquipmentError('请选择有效的导出范围。', 422);
+            }
+            if ($preset === 'custom') {
+                $bounds = $this->exportBounds($fields, true);
+            } else {
+                $day = (new DateTimeImmutable($preset === 'today' ? 'today' : 'yesterday', $this->zone))->format('Y-m-d');
+                $bounds = ['start'=>$day . 'T00:00', 'end'=>$day . 'T23:59'];
+            }
+            $detail = $labels[$preset] . ' · ' . str_replace('T', ' ', $bounds['start'] . ' 至 ' . $bounds['end']) . '（北京时间）';
+            return ['导出时段交接记录', '数据备份与交接', $detail,
+                'exportRange'=>['preset'=>$preset, 'timeZone'=>$this->zone->getName()] + $bounds];
+        }
+        $platform = $this->platform($fields);
+        $scope = self::text($fields, 'status', 12, '暂存状态', true);
+        if (!in_array($scope, ['held', 'sent', 'all'], true)) {
+            throw new PartsEquipmentError('请选择有效的暂存状态。', 422);
+        }
+        $bounds = $this->exportBounds($fields, false);
+        $links = $this->returnShipments();
+        $count = 0;
+        foreach ($this->data['returns'] as $row) {
+            if (!empty($row['deleted']) || ($row['storageType'] ?? 'company') !== 'temporary'
+                || ($platform !== '' && (($row['platform'] ?? '') ?: ($row['originPlatform'] ?? 'RC')) !== $platform)) {
+                continue;
+            }
+            if (!$this->withinExportBounds($row['when'] ?? '', $bounds)
+                && !$this->withinExportBounds($links[$row['id']]['when'] ?? '', $bounds)) {
+                continue;
+            }
+            if ($scope === 'all' || ($scope === 'sent') === isset($links[$row['id']])) {
+                $count++;
+            }
+        }
+        $statuses = ['held'=>'暂存中', 'sent'=>'已转发', 'all'=>'全部状态'];
+        $range = '';
+        if ($bounds['start'] !== '' || $bounds['end'] !== '') {
+            $range = ' · ' . str_replace('T', ' ', ($bounds['start'] ?: '不限') . ' 至 ' . ($bounds['end'] ?: '不限'))
+                . '（北京时间）';
+        }
+        return ['导出寄回暂存', '寄回暂存', ($platform ?: '全部平台') . ' · ' . $statuses[$scope] . $range . ' · ' . $count . ' 条'];
     }
 }

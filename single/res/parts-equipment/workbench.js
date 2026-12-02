@@ -5,7 +5,8 @@ const writeActions = new Set([
   'addDevice', 'editDevice', 'deleteDevice', 'assign', 'return', 'editPartner', 'editPlatform',
   'ship', 'editShip', 'deleteShipment', 'repair', 'editRepair', 'companyReturn',
   'repairDispatch', 'repairStock', 'repairExisting', 'repairSelf', 'finishRepair',
-  'deleteRepair', 'deleteCompanyReturn', 'traceFollowup'
+  'riskSettings', 'saveRiskSettings', 'reviewRestore', 'confirmRestoreStep', 'commitRestore', 'openRiskReview', 'confirmRiskReview',
+  'deleteRepair', 'deleteCompanyReturn', 'traceFollowup', 'dispatchReturn', 'editReturnMark', 'downloadReturns', 'exportBackup'
 ]);
 const liveShipments = () => data.shipments.filter(row => !row.deleted);
 const liveRepairs = () => data.repairs.filter(row => !row.deleted);
@@ -39,7 +40,7 @@ function venueLabel(row) {
 
 function recordPlatform(row) {
   if (row.kind === '入库') return row.originPlatform || 'RC';
-  return row.platform || row.originPlatform || 'RC';
+  return row.businessPlatform || row.platform || row.originPlatform || 'RC';
 }
 
 function equipmentLabel(id) {
@@ -48,11 +49,11 @@ function equipmentLabel(id) {
 }
 
 function linkedShipments(id) {
-  return liveShipments().filter(row => row.stockItems.some(item => item.moveId === id));
+  return logisticsIndex().shipmentsByMove.get(id) || [];
 }
 
 function linkedRepairs(id) {
-  return liveRepairs().filter(row => row.materials.some(item => item.moveId === id));
+  return logisticsIndex().repairsByMove.get(id) || [];
 }
 
 function allocated(row, excludeShipment = '') {
@@ -72,49 +73,86 @@ function followupRemaining(row) {
 }
 
 function movements(rows, editable = false) {
-  const columns = ['日期', '类型', '配件', '数量', '来源 / 去向', '登记后台', '使用平台', '领用人', '用途 / 备注', '流水编号', '关联业务', '操作'];
-  return compactRecords(rows.map(row => {
-    const stock = part(row.part);
+  return logisticsCards(rows.map(row => {
+    const stock = part(row.part) || [row.part, row.part, ''];
+    const origin = platformLabel(row.originPlatform || 'RC');
+    const inbound = row.kind === '入库';
+    const quantity = (inbound ? '+' : '−') + row.qty + ' ' + stock[2];
+    const contact = venueLabel(row);
     const related = [...linkedShipments(row.id), ...linkedRepairs(row.id)].map(item => item.id).join('、');
+    const summary = '<summary class="move-summary"><span class="move-direction ' + (inbound ? 'incoming' : 'outgoing') + '">'
+      + esc(row.kind) + '</span><span class="move-heading"><strong title="' + esc(stock[1]) + '">' + esc(stock[1])
+      + '</strong><small>' + esc([row.id, contact || origin].filter(Boolean).join(' · ')) + '</small></span>'
+      + '<span class="move-amount">' + esc(quantity) + '<time>' + esc(row.date) + '</time></span>'
+      + '<span class="dispatch-chevron" aria-hidden="true">›</span></summary>';
+    const fields = [['日期',esc(row.date)],['类型',esc(row.kind)],['配件名称',esc(stock[1])],['数量',esc(quantity)],
+      ['配件系统编号',esc(row.part)],['关联编号 / 规格',esc([stock[6],stock[9]].filter(Boolean).join(' · ') || '—')],
+      ['来源 / 去向',esc(contact || '—')],['登记后台',esc(origin)],['使用平台',esc(platformLabel(row.platform) || '—')],
+      ['领用人',esc(row.takenBy || '—')],['用途 / 备注',esc(row.note || '—')],['流水编号',esc(row.id)],['关联业务',esc(related || '—')]];
     const actions = editable && account.canWrite && !row.repairId
-      ? link('修改', 'editMove:' + row.id) + link('撤销', 'deleteMove:' + row.id) : '';
-    return [
-      esc(row.date), pill(row.kind, row.kind === '出库' ? 'neutral' : ''),
-      esc(stock[1]) + '<small>' + esc([stock[6] || row.part, stock[9]].filter(Boolean).join(' · ')) + '</small>',
-      esc((row.kind === '入库' ? '+' : '−') + row.qty + ' ' + stock[2]),
-      esc(venueLabel(row) || '—'), esc(platformLabel(row.originPlatform || 'RC')), esc(platformLabel(row.platform) || '—'), esc(row.takenBy || '—'), esc(row.note || '—'),
-      esc(row.id), esc(related || '—'), actions
-    ];
-  }), columns, 2, [0, 1, 3]);
+      ? link('修改','editMove:' + row.id) + link('撤销','deleteMove:' + row.id) : '';
+    return '<details class="logistics-card movement-card">' + summary + recordDetails(fields,actions) + '</details>';
+  }));
 }
 
 function shipmentCards(rows, editable = false) {
   return logisticsCards(rows.map(row => {
+    const vehicles = shipmentVehicles(row);
+    const venue = venueLabel(row) || '场地未填写';
+    const sources = [...new Set(vehicles.map(car => vehicleSourceLabel(car, row)))];
+    const names = vehicles.map(car => car.deviceName || car.device);
+    const preview = vehicles.length ? names.slice(0,2).join('、') + (vehicles.length > 2 ? '…' : '')
+      : [row.items,...shipmentItems(row)].filter(Boolean).join('、') || '配件发货';
+    const heading = '<summary class="dispatch-summary"><span class="dispatch-destination"><strong title="' + esc(venue) + '">'
+      + esc(venue) + '</strong><small>' + esc([row.returnId ? '暂存转发' : '',platformLabel(row.platform),row.id].filter(Boolean).join(' · ')) + '</small></span>'
+      + '<span class="dispatch-cargo"><span class="dispatch-count">' + (vehicles.length ? vehicles.length + ' 辆车' : '配件') + '</span>'
+      + '<span class="dispatch-cargo-text"><span class="dispatch-preview">' + esc(preview) + '</span>'
+      + (sources.length ? '<small class="dispatch-source-preview" title="' + esc(sources.join('、')) + '">来源 · ' + esc(sources[0])
+        + (sources.length > 1 ? ' 等 ' + sources.length + ' 处' : '') + '</small>' : '') + '</span></span><time>' + esc(displayTime(row.when))
+      + '</time><span class="dispatch-chevron" aria-hidden="true">›</span></summary>';
     const fields = [
       ['发货时间', esc(displayTime(row.when))], ['登记后台', esc(platformLabel(row.originPlatform || 'RC'))],
-      ['使用平台', esc(platformLabel(row.platform) || '—')],
-      ['车辆', esc(vehicleLabel(row) || '—')],
+      ['收货平台', esc(platformLabel(row.platform) || '—')],
+      ['收货场地 / 加盟商', esc(venue)],
       ['物流公司', esc(row.carrier)],
       ['运单号', esc(row.tracking)],
       ['收货地址', esc(row.region), true],
-      ['关联出库', esc(row.stockItems.map(item => item.moveId).join('、') || '—'), true],
+      ['关联出库', esc((row.stockItems || []).map(item => item.moveId).join('、') || '—'), true],
       ['发货内容', esc([...shipmentItems(row), row.items].filter(Boolean).join('；') || '—'), true],
       ['备注', esc(row.note || '—'), true]
     ];
-    const actions = editable ? link('修改', 'editShip:' + row.id) + link('撤销', 'deleteShipment:' + row.id) : '';
-    return logisticsCard(esc(row.id), venueLabel(row), pill(platformLabel(row.platform) || '已发货', 'neutral'), fields, actions);
+    if (row.returnId) fields.push(['来源暂存单', esc(row.returnId)]);
+    const actions = link('复制微信发货信息', 'copyShipment:' + row.id)
+      + (editable ? link('修改', 'editShip:' + row.id) + link('撤销', 'deleteShipment:' + row.id) : '');
+    const list = vehicles.length ? '<section class="dispatch-manifest"><h3>发货车辆 <small>' + vehicles.length + ' 辆</small></h3><ul>'
+      + vehicles.map(car => '<li><span class="manifest-vehicle"><strong>' + esc(car.deviceName || car.device) + '</strong><small>'
+        + esc(car.device) + '</small></span><span class="manifest-source"><small>车辆来源</small><span>'
+        + esc(vehicleSourceLabel(car,row)) + '</span></span>' + link('查看流转','vehicleTrace:' + vehicleKey(car))
+        + '</li>').join('') + '</ul></section>' : '';
+    if (row.returnId) fields.unshift(['发货类型','暂存转发']);
+    return '<details class="logistics-card dispatch-card">' + heading + list + recordDetails(fields,actions) + '</details>';
   }));
 }
 
-function returnIntakeCards(rows, editable = false) {
+function returnIntakeCards(rows, editable = false, highlights = null) {
   return logisticsCards(rows.map(row => {
     const fields = [
       ['寄回场地', esc(venueLabel(row))], ['登记后台', esc(platformLabel(row.originPlatform || 'RC'))], ['使用平台', esc(platformLabel(row.platform) || '—')],
       ['收件时间', esc(displayTime(row.when))], ['寄回运单号', esc(row.inbound || '—')],
-      ['寄回地址', esc(row.region || '—'), true], ['设备状况 / 备注', esc(row.note || '—'), true]
+      ['寄回地址', esc(row.region || '—'), true], ['备注/故障描述', esc(row.note || '—'), true]
     ];
-    return logisticsCard(esc(row.id), vehicleLabel(row), pill('归公司留存', 'neutral'), fields,
-      editable ? link('撤销', 'deleteCompanyReturn:' + row.id) : '');
+    const shipment = logisticsIndex().sent.get(row.id);
+    let actions = link('查看车辆流转', 'vehicleTrace:' + vehicleKey(row));
+    if (shipment) {
+      fields.push(['转发给', esc(venueLabel(shipment))], ['转发时间', esc(displayTime(shipment.when))], ['转发运单', esc(shipment.tracking)]);
+      actions += link('查看发货单', 'traceShipment:' + shipment.id);
+    } else if (editable) {
+      actions += button('发给新加盟商', 'dispatchReturn:' + row.id, true) + link('撤销', 'deleteCompanyReturn:' + row.id);
+    }
+    if (editable) actions += link('修改标记 / 备注', 'editReturnMark:' + row.id);
+    const hit = highlights?.get(row.id);
+    return logisticsCard(esc(row.id), [vehicleLabel(row), hit && (hit.label + ' ' + displayTime(hit.when))].filter(Boolean).join(' · '),
+      pill(returnTypeLabel(row) + ' · ' + returnStatus(row), shipment ? 'neutral' : 'warn'), fields, actions);
   }));
 }
 
@@ -129,21 +167,20 @@ function traceContext(row) {
   };
 }
 
-function traceValues(row) {
-  const context = traceContext(row);
+function traceValues(row, context = traceContext(row)) {
   return [
-    ...businessValues(row), ...partSearchValues(part(row.part)), equipmentLabel(row.device || ''),
+    ...businessValues(row), ...partSearchValues(part(row.part) || [row.part]), equipmentLabel(row.device || ''),
     context.source, ...context.platforms, ...context.platforms.map(platformLabel), ...context.destinations,
-    ...context.shipments.flatMap(item => [item.id, item.tracking, item.region, item.device, item.deviceName]),
+    ...context.shipments.flatMap(item => [item.id, item.tracking, item.region, ...shipmentVehicleNames(item)]),
     ...context.repairs.flatMap(item => [item.id, item.device, item.deviceName, item.issue]),
     ...(row.followups || []).flatMap(item => [item.date, item.partner, item.purpose, item.relatedRepair, platformLabel(item.platform), equipmentLabel(item.device || '')])
   ];
 }
 
-function traceCards(rows, editable = false) {
+function traceCards(rows, editable = false, selection = null) {
   return logisticsCards(rows.map(row => {
-    const stock = part(row.part);
-    const {source, shipments, repairs, platforms, destinations} = traceContext(row);
+    const stock = part(row.part) || [row.part, row.part, ''];
+    const {source, shipments, repairs, platforms, destinations} = selection?.contextByMove.get(row.id) || traceContext(row);
     const notes = (row.followups || []).map(item => {
       const details = [item.date, venueLabel(item), item.qty + ' ' + stock[2], item.purpose, platformLabel(item.platform), equipmentLabel(item.device || '')];
       return '<li>' + esc(details.filter(Boolean).join(' · ')) +
@@ -161,42 +198,43 @@ function traceCards(rows, editable = false) {
     const links = shipments.map(item => link('查看发货 ' + item.id, 'traceShipment:' + item.id))
       .concat(repairs.map(item => link('查看维修 ' + item.id, 'repairPreview:' + item.id))).join('');
     const canFollow = editable && !row.repairId && row.source !== 'directUse' && followupRemaining(row) > 0;
-    return logisticsCard(esc(stock[1]), row.qty + ' ' + stock[2] + ' · ' + row.date, pill(source, 'neutral'),
+    const hit = selection?.highlights.get(row.id);
+    const subtitle = hit ? hit.label + ' · ' + displayTime(hit.when) : row.qty + ' ' + stock[2] + ' · ' + row.date;
+    return logisticsCard(esc(stock[1]), subtitle, pill(source, 'neutral'),
       fields, links + (canFollow ? link('补记下游使用', 'traceFollowup:' + row.id) : ''));
   }));
 }
 
-function deviceUsageTable() {
-  const rows = liveDevices().filter(([id, name]) => {
-    const historyRows = data.history.filter(row => row.device === id);
-    return matches(id, name, ...historyRows.flatMap(row => [row.partner, row.platform, platformLabel(row.platform)]))
-      && (!platformFilter || historyRows.some(platformMatch));
-  });
-  return compactRecords(rows.map(([id, name]) => {
-    const assignment = active(id);
-    const actions = link('查看使用历史', 'history:' + id) + link('修改名称', 'editDevice:' + id)
-      + (assignment ? link('修改领用方', 'editPartner:' + id) + link('修改平台', 'editPlatform:' + id)
-        + link('登记归还', 'return:' + id) : link('撤销', 'deleteDevice:' + id));
-    return [esc(name) + '<small>' + esc(id) + '</small>', pill(assignment ? '使用中' : '闲置'),
-      esc(venueLabel(assignment) || '—'), esc(platformLabel(assignment?.platform) || '—'), esc(assignment?.date || '—'), actions];
-  }), ['台账设备', '状态', '当前领用方', '使用平台', '领用日期', '操作'], 0, [1]);
+function traceableDevices() {
+  const used = new Set(data.history.map(row => row.device));
+  return data.devices.filter(([id]) => !data.deletedDevices.includes(id) || used.has(id));
 }
 
 function platformMatch(row) {
   return !platformFilter || recordPlatform(row) === platformFilter;
 }
 
+function movementScope() {
+  return movePlatformOverride === null ? platformFilter : movePlatformOverride;
+}
+
+function movementRows(period, scope, kind = '') {
+  return data.moves.filter(row => !row.deleted && (!kind || row.kind === kind)
+    && (!scope || recordPlatform(row) === scope) && inRecordPeriod(row.date,period));
+}
+
 function platformFilterControl() {
   if (!['overview', 'moves', 'usage', 'shipping', 'repairs', 'logistics', 'staff'].includes(page)) return '';
-  const label = page === 'staff' ? '登记后台' : '筛选业务平台';
+  const label = '筛选业务平台';
   return '<select class="search platform-filter" data-platform-filter aria-label="' + label + '" title="' + label + '">'
     + '<option value="">全部平台</option>'
-    + platformOptions(platformFilter) + '</select>';
+    + platformOptions(page === 'moves' ? movementScope() : platformFilter) + '</select>';
 }
 
 function results() {
   const editable = account.canWrite;
-  if (page === 'staff') return auditTimeline();
+  const period = datedPages.has(page) ? recordPeriod() : null;
+  if (page === 'staff') return auditTimeline(period);
   if (page === 'stock') {
     return inventory(liveParts().filter(row => matches(...partSearchValues(row)) && (!lowOnly || row[4] <= row[5])));
   }
@@ -204,8 +242,8 @@ function results() {
     return productCards(catalogProducts().filter(row => matches(...productSearchValues(row))));
   }
   if (page === 'moves') {
-    const rows = data.moves.filter(row => !row.deleted && platformMatch(row)
-      && matches(...businessValues(row), ...partSearchValues(part(row.part)))).sort(byDate);
+    const rows = movementRows(period,movementScope(),moveKind)
+      .filter(row => matches(...businessValues(row), ...partSearchValues(part(row.part) || [row.part]))).sort(byDate);
     const size = 8;
     const count = Math.max(1, Math.ceil(rows.length / size));
     movePage = Math.min(movePage, count);
@@ -215,24 +253,36 @@ function results() {
       + '<span>第 ' + movePage + ' / ' + count + ' 页 · 共 ' + rows.length + ' 条</span>'
       + (movePage < count ? button('下一页', 'movePage:' + (movePage + 1)) : '') + '</div>';
   }
-  if (page === 'usage') {
-    const rows = liveOutbound().filter(row =>
-      (!platformFilter || traceContext(row).platforms.includes(platformFilter)) && matches(...traceValues(row))).sort(byDate);
-    return '<div class="section-head"><h2>耗材流向</h2></div>' + traceCards(rows, editable)
-      + '<div class="section-head"><h2>设备使用</h2></div>' + deviceUsageTable();
-  }
-  const shipments = liveShipments().filter(row => platformMatch(row) && matches(...shipmentSearchValues(row)));
+  if (page === 'usage') return usageResults(period);
+  const shipments = liveShipments().filter(row => inRecordPeriod(row.when,period) && platformMatch(row) && matches(...shipmentSearchValues(row)))
+    .sort((a,b) => recordMinute(b.when).localeCompare(recordMinute(a.when)));
   if (page === 'shipping') return shipmentCards(shipments, editable);
-  const repairs = liveRepairs().filter(row => platformMatch(row) && matches(...repairFields(row)));
+  const highlights = new Map();
+  const materialEvents = repairMaterialActivity().byRepair;
+  function relevant(row, events) {
+    const hit = lastPeriodEvent(events,period);
+    if (hit) highlights.set(row.id, hit);
+    return hit || period.preset === 'all';
+  }
+  const byActivity = (a,b) => recordMinute(highlights.get(b.id)?.when).localeCompare(recordMinute(highlights.get(a.id)?.when));
+  const repairs = liveRepairs().filter(row => platformMatch(row) && matches(...repairFields(row))
+    && relevant(row,[{label:'收件',when:row.when},...(materialEvents.get(row.id) || []),
+      {label:'完工',when:row.completed},{label:'返寄',when:row.dispatch?.when}])).sort(byActivity);
   if (page === 'repairs') {
-    const returns = companyReturns().filter(row => platformMatch(row) && matches(...businessValues(row)));
+    const returns = companyReturns().filter(row => {
+      const sent = logisticsIndex().sent.get(row.id);
+      return platformMatch(row) && (!pendingOnly || pendingTemporary(row))
+        && matches(...businessValues(row), vehicleLabel(row), returnStatus(row), returnTypeLabel(row), sent?.partner, sent?.tracking)
+        && relevant(row,[{label:'收件',when:row.when},{label:'转发',when:sent?.when}]);
+    }).sort(byActivity);
     return '<div class="logistics-overview repair-workflow">'
-      + panel('寄回留存', returnIntakeCards(returns, editable), button('＋ 登记寄回留存', 'companyReturn', true))
-      + panel('寄修与返寄', repairCards(repairs, editable), button('＋ 登记寄修收件', 'repair', true)) + '</div>';
+      + panel('寄回留存', returnIntakeCards(returns, editable, highlights), '<div class="actions">' + button('导出寄回暂存', 'selectReturnExport')
+        + button('＋ 登记寄回留存', 'companyReturn', true) + '</div>')
+      + panel('寄修与返寄', repairCards(pendingOnly ? repairs.filter(row => !row.dispatch) : repairs, editable, highlights), button('＋ 登记寄修收件', 'repair', true)) + '</div>';
   }
   return '<div class="logistics-overview">'
     + panel('发货记录', shipmentCards(shipments), pill(shipments.length + ' 条', 'neutral'))
-    + panel('设备维修', repairCards(repairs), pill(repairs.length + ' 条', 'neutral')) + '</div>';
+    + panel('设备维修', repairCards(repairs,false,highlights), pill(repairs.length + ' 条', 'neutral')) + '</div>';
 }
 
 function showToast(message) {
@@ -253,12 +303,14 @@ async function request(url, options = {}) {
   return result;
 }
 
-async function refreshData() {
+async function refreshData(onlyIfChanged = false) {
   if (refreshing || saving) return;
   refreshing = true;
   try {
     const snapshot = await request(api);
     if (snapshot.revision >= revision) {
+      const needsRedraw = !onlyIfChanged || snapshot.revision !== revision || originPlatform !== snapshot.originPlatform
+        || account.name !== snapshot.account.name || account.canWrite !== snapshot.account.canWrite;
       originPlatform = snapshot.originPlatform || 'RC';
       connectedPlatforms = snapshot.connectedPlatforms || ['RC'];
       if (!data) platformFilter = originPlatform === 'RC' ? '' : originPlatform;
@@ -266,7 +318,7 @@ async function refreshData() {
       data = snapshot.state;
       account = snapshot.account;
       csrf = snapshot.csrf;
-      redraw();
+      if (needsRedraw) redraw();
     }
   } catch (failure) {
     if (!data) {
@@ -301,9 +353,9 @@ function platformOptions(selected) {
     + '>' + esc(platformLabel(code)) + '</option>').join('');
 }
 
-function platformField(value = platformFilter, required = false, lookup = false) {
+function platformField(value = platformFilter, required = false, lookup = false, label = '使用平台') {
   const blank = lookup ? '全部平台查找' : '请选择平台';
-  return field('使用平台' + (required ? '' : '（选填）'),
+  return field(label + (required ? '' : '（选填）'),
     '<select name="platform"' + (required ? ' required' : '') + '><option value="">' + blank + '</option>'
     + platformOptions(value) + '</select>');
 }
@@ -315,17 +367,18 @@ function venueField(label, row, required = false) {
   });
 }
 
-function lookupField(label, name, type, {value = '', required = false, venueId = '', source = '', vehicleName = ''} = {}) {
+function lookupField(label, name, type, {value = '', required = false, venueId = '', source = '', vehicleName = '', sourceVenueName = ''} = {}) {
   const isVenue = type === 'venues';
   const fieldId = 'parts-lookup-' + name;
   const listId = fieldId + '-options';
-  const placeholder = isVenue ? '搜索场地名称或编号，也可手填' : '搜索序列号、车名、图传编号或房间号';
+  const placeholder = name === 'vehicleVenue' ? '选择备货场地，可搜索名称或编号'
+    : isVenue ? '搜索场地名称或编号，也可手填' : '搜索序列号、车名、图传编号或房间号';
   const selected = [platformLabel(source), vehicleName].filter(Boolean).join(' · ');
   return '<div class="lookup-field"><label for="' + fieldId + '">' + esc(label) + '</label>'
     + '<div class="lookup-control"><input id="' + fieldId + '" name="' + name
     + '" maxlength="' + (isVenue ? '160' : '100') + '" autocomplete="off" placeholder="' + placeholder
     + '" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="' + listId
-    + '" data-lookup="' + type + '" data-source="' + esc(source) + '" data-selected-value="' + esc(value) + '" data-venue-id="' + esc(venueId || '')
+    + '" data-lookup="' + type + '" data-source="' + esc(source) + '" data-selected-value="' + esc(value) + '" data-vehicle-name="' + esc(vehicleName) + '" data-venue-id="' + esc(isVenue ? venueId || '' : venueId ?? '') + '" data-source-venue-name="' + esc(sourceVenueName)
     + '" value="' + esc(value) + '"' + (required ? ' required' : '') + '>'
     + (isVenue ? '<button type="button" class="lookup-toggle" data-lookup-toggle aria-label="展开场地列表"'
       + ' aria-controls="' + listId + '" aria-expanded="false"></button>' : '')
@@ -513,7 +566,7 @@ function followupDialog(id) {
 function referenceOptions(shipment, forRepair = false) {
   return liveOutbound().flatMap(row => {
     if (row.repairId || row.source === 'directUse') return [];
-    const selection = shipment?.stockItems.find(item => item.moveId === row.id);
+    const selection = shipment?.stockItems?.find(item => item.moveId === row.id);
     const {shipped, repaired, used} = allocated(row, shipment?.id);
     const available = row.qty - repaired - (forRepair ? Math.max(shipped, used) : shipped);
     if (available < 1) return [];
@@ -543,24 +596,32 @@ function logisticsDialog(action, id) {
   const titles = {
     ship: '登记发货', editShip: '修改发货', repair: '登记寄修收件',
     editRepair: '修改寄修收件', companyReturn: '登记寄回留存',
-    repairDispatch: '登记维修返寄', finishRepair: '登记维修完成'
+    repairDispatch: '登记维修返寄', finishRepair: '登记维修完成', dispatchReturn: '发给新加盟商'
   };
   const shipment = action === 'editShip' ? liveShipments().find(row => row.id === id) : undefined;
+  const returnId = action === 'dispatchReturn' ? id : shipment?.returnId;
+  const intake = returnId ? companyReturns().find(row => row.id === returnId) : undefined;
+  if (returnId && !intake) return;
   const repair = id ? liveRepairs().find(row => row.id === id) : undefined;
-  const timeLabel = ['ship', 'editShip'].includes(action) ? '发货时间'
+  const timeLabel = ['ship', 'editShip', 'dispatchReturn'].includes(action) ? '发货时间'
     : action === 'repairDispatch' ? '返寄时间' : action === 'finishRepair' ? '完工时间' : '收件时间';
   const serial = (row, required) =>
-    lookupField('车辆序列号' + (required ? '' : '（选填）'), 'device', 'vehicles',
+    lookupField('车辆序列号' + (required ? '（可跨平台搜索）' : '（选填）'), 'device', 'vehicles',
       {value: row?.device, required, source: (row?.vehicleLinked ?? Boolean(row?.deviceName)) ? row.vehiclePlatform || row.platform || 'RC' : '',
-        vehicleName: row?.deviceName});
+        vehicleName: row?.deviceName, venueId: row?.sourceVenueId, sourceVenueName:row?.sourceVenueName});
   let fields = datedField(timeLabel + '（北京时间）', 'when', (shipment || (action === 'editRepair' ? repair : null))?.when, 'datetime-local');
-  if (action === 'ship' || action === 'editShip') {
-    fields += platformField(shipment?.platform, false, true)
-      + serial(shipment, false) + venueField('收货场地 / 加盟商', shipment, true)
-      + inputField('收货地址', 'region', shipment?.region, true, 240)
+  if (intake) {
+    fields = '<p class="transfer-source"><strong>' + esc(vehicleLabel(intake)) + '</strong><br>原寄回方 · ' + esc(venueLabel(intake))
+      + '<br>暂存单 · ' + esc(intake.id) + '</p>' + fields;
+  }
+  if (action === 'ship' || action === 'editShip' || action === 'dispatchReturn') {
+    fields += platformField(intake ? shipment?.platform || '' : shipment?.platform, false, true, '收货平台')
+      + venueField('收货场地 / 加盟商', shipment, true)
+      + (intake ? '' : vehicleModeField(serial(shipmentVehicles(shipment)[0], false)))
+      + inputField(intake ? '收货地址（选填）' : '收货地址', 'region', shipment?.region, !intake, 240)
       + shippingPicker(shipment)
       + inputField('临时配件或其他发货内容（选填）', 'items', shipment?.items, false, 250)
-      + inputField('物流公司', 'carrier', shipment?.carrier, true, 80)
+      + inputField(intake ? '物流公司（选填）' : '物流公司', 'carrier', shipment?.carrier, !intake, 80)
       + inputField('运单号', 'tracking', shipment?.tracking, true, 80)
       + inputField('备注（选填）', 'note', shipment?.note);
   } else if (action === 'finishRepair') {
@@ -573,14 +634,15 @@ function logisticsDialog(action, id) {
       + inputField('运单号', 'tracking', '', true, 80)
       + inputField('备注（选填）', 'note');
   } else {
-    fields += platformField(repair?.platform, true, true)
+    fields += (action === 'companyReturn' ? returnMarkField('temporary') : '') + platformField(repair?.platform, true, true)
       + serial(repair, true) + venueField('寄回场地 / 加盟商', repair, true)
       + inputField('寄回地址（选填）', 'region', repair?.region, false, 240)
       + inputField('寄回运单号（选填）', 'inbound', repair?.inbound, false, 80)
       + (action === 'companyReturn' ? '' : inputField('故障或改车说明', 'issue', repair?.issue, true, 240))
-      + inputField('备注（选填）', 'note', repair?.note);
+      + inputField(action === 'companyReturn' ? '备注/故障描述（选填）' : '备注（选填）', 'note', repair?.note);
   }
   formDialog(titles[action], action, id, fields);
+  if (!intake && (action === 'ship' || action === 'editShip')) setupShipmentPicker(modal.querySelector('form'), shipment);
 }
 
 function repairMaterialDialog(action, id) {
@@ -676,6 +738,8 @@ function lookupOption(input, row, index) {
     return option;
   }
   option.dataset.lookupValue = row.serial_number;
+  option.dataset.venueId = String(row.venue_id ?? 0);
+  option.dataset.sourceVenueName = row.venue_name || '';
   const title = document.createElement('span');
   option.dataset.vehicleName = row.name || row.share_name || '';
   title.textContent = [platformLabel(row.platform), row.serial_number, option.dataset.vehicleName].filter(Boolean).join(' · ');
@@ -697,7 +761,9 @@ function lookupOption(input, row, index) {
 
 function startLookup(input, query = input.value.trim(), delay = 240) {
   const type = input.dataset.lookup;
-  const scope = input.form.elements.platform?.value || '';
+  const business = input.form.elements.platform?.value || '';
+  const source = input.closest('.dispatch-picker')?.querySelector('[data-shipment-source]');
+  const scope = source ? source.value : isIntakeVehicle(input) ? '' : business;
   if (type === 'vehicles' && !query) {
     closeLookup(input);
     return;
@@ -719,6 +785,9 @@ function startLookup(input, query = input.value.trim(), delay = 240) {
       const params = new URLSearchParams({lookup: type, q: query, platform: scope});
       const result = await request(api + '?' + params, {signal: controller.signal});
       if (controller.signal.aborted || !input.isConnected || !modal.open) return;
+      if (type === 'vehicles' && business && !scope) {
+        result.items.sort((a,b) => Number(b.platform === business) - Number(a.platform === business));
+      }
       const options = result.items.map((row, index) => lookupOption(input, row, index));
       list.replaceChildren(...options);
       const unavailable = (result.unavailablePlatforms || []).map(platformLabel);
@@ -735,15 +804,22 @@ function startLookup(input, query = input.value.trim(), delay = 240) {
 
 function clearLookupIdentity(input) {
   input.dataset.source = '';
+  input.dataset.vehicleName = '';
   input.dataset.venueId = '';
+  input.dataset.sourceVenueName = '';
   input.dataset.selectedValue = '';
   input.closest('.lookup-field').querySelector('[data-lookup-selection]').textContent = '';
 }
 
+function isIntakeVehicle(input) {
+  return input.dataset.lookup === 'vehicles' && ['companyReturn', 'repair', 'editRepair'].includes(input.form.dataset.kind);
+}
+
 function updateLookupScope(form, scope) {
   for (const input of form.querySelectorAll('[data-lookup]')) {
+    if (input.closest('.dispatch-picker')) continue;
     closeLookup(input);
-    if (scope && input.dataset.source && input.dataset.source !== scope) {
+    if (!isIntakeVehicle(input) && scope && input.dataset.source && input.dataset.source !== scope) {
       input.value = '';
       clearLookupIdentity(input);
     }
@@ -753,18 +829,21 @@ function updateLookupScope(form, scope) {
 function selectLookupOption(input, option) {
   const platform = option.dataset.platform;
   const selector = input.form.elements.platform;
-  if (selector && !selector.value) {
+  if (selector && !selector.value && !input.closest('.dispatch-picker')) {
     selector.value = platform;
     updateLookupScope(input.form, platform);
   }
   input.value = option.dataset.lookupValue;
   input.dataset.selectedValue = input.value;
   input.dataset.source = platform;
+  input.dataset.vehicleName = option.dataset.vehicleName || '';
   input.dataset.venueId = option.dataset.venueId || '';
+  input.dataset.sourceVenueName = option.dataset.sourceVenueName || '';
   input.closest('.lookup-field').querySelector('[data-lookup-selection]').textContent =
-    [platformLabel(platform), option.dataset.vehicleName].filter(Boolean).join(' · ');
+    [platformLabel(platform), option.dataset.vehicleName, option.dataset.sourceVenueName].filter(Boolean).join(' · ');
   input.focus();
   closeLookup(input);
+  if (input.name === 'vehicleVenue') shipmentPickers.get(input.form)?.setVenue();
 }
 
 function openVenueLookup(input) {
@@ -772,26 +851,47 @@ function openVenueLookup(input) {
   startLookup(input, query, 0);
 }
 
-function openBackup() {
-  openModal('数据备份与交接',
-    '<p class="muted">导出当前的库存、设备、发货、维修和操作记录。商品图片由 RC 后台集中保存。</p>'
-    + button('导出当前数据', 'exportBackup', true));
-}
-
-function downloadBackup() {
-  const payload = JSON.stringify({format: 'rc-parts-equipment-online', version: 1, exportedAt: new Date().toISOString(), data});
-  const url = URL.createObjectURL(new Blob([payload], {type: 'application/json'}));
+function downloadFile(payload, type, filename) {
+  const url = URL.createObjectURL(new Blob([payload], {type}));
   const save = document.createElement('a');
   save.href = url;
-  save.download = 'RC配件设备管理数据-' + beijingToday() + '.json';
+  save.download = filename;
   document.body.append(save);
   save.click();
   save.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function exportData(action, fields) {
+  if (saving || !account.canWrite) return;
+  saving = true;
+  try {
+    const snapshot = await saveAction(action, '', fields, revision, '正在生成导出文件');
+    if (action === 'exportReturns') {
+      const title = {held:'暂存中',sent:'已转发',all:'全部状态'}[fields.status];
+      const platform = platformLabel(fields.platform) || '全部平台';
+      downloadFile(returnsCsv(returnExportRows(fields.status,fields,fields.platform)), 'text/csv;charset=utf-8', '寄回暂存-' + platform + '-' + title + '-' + beijingToday() + '.csv');
+    } else {
+      downloadBackup(snapshot.state, action);
+    }
+    showToast('已生成导出文件');
+  } catch (failure) {
+    showToast(failure.message);
+    if (failure.status === 409) {
+      modal.close();
+      saving = false;
+      await refreshData();
+    }
+  } finally {
+    saving = false;
+  }
+}
+
 function openAction(action, id) {
-  if (action === 'addPart' && id === 'in') {
+  if (action === 'editReturnMark') {
+    const row = companyReturns().find(item => item.id === id);
+    if (row) formDialog('修改寄回留存资料', action, id, returnMarkField(row.storageType || 'company') + inputField('备注/故障描述（选填）','note',row.note));
+  } else if (action === 'addPart' && id === 'in') {
     addInboundPart();
   } else if (['addPart', 'edit', 'editProduct', 'addProduct', 'editCatalog'].includes(action)) {
     catalogueDialog(action, id);
@@ -799,7 +899,7 @@ function openAction(action, id) {
     movementDialog(action, id);
   } else if (['addDevice', 'editDevice', 'assign', 'return', 'editPartner', 'editPlatform'].includes(action)) {
     equipmentDialog(action, id);
-  } else if (['ship', 'editShip', 'repair', 'editRepair', 'companyReturn', 'repairDispatch', 'finishRepair'].includes(action)) {
+  } else if (['ship', 'editShip', 'repair', 'editRepair', 'companyReturn', 'dispatchReturn', 'repairDispatch', 'finishRepair'].includes(action)) {
     logisticsDialog(action, id);
   } else if (['repairStock', 'repairExisting', 'repairSelf'].includes(action)) {
     repairMaterialDialog(action, id);
@@ -826,6 +926,20 @@ document.addEventListener('click', event => {
       filter = '';
       globalQuery = '';
       lowOnly = false;
+      moveKind = '';
+      movePlatformOverride = null;
+      pendingOnly = id === 'repairs' && (control.classList.contains('progress-card') || Boolean(event.target.closest('.repair-badge')));
+      if (pendingOnly) pagePeriods.set(id, {preset:'all'});
+      if (id === 'shipping' && control.classList.contains('progress-card')) pagePeriods.set(id, {preset:'today'});
+      movePage = 1;
+      redraw();
+      break;
+    case 'todayMoves':
+      page = 'moves';
+      pagePeriods.set('moves', {preset:'today'});
+      moveKind = id === 'in' ? '入库' : '出库';
+      movePlatformOverride = '';
+      globalQuery = filter = '';
       movePage = 1;
       redraw();
       break;
@@ -833,9 +947,23 @@ document.addEventListener('click', event => {
       lowOnly = !lowOnly;
       redraw();
       break;
+    case 'pendingFilter':
+      pendingOnly = !pendingOnly;
+      if (pendingOnly) pagePeriods.set('repairs', {preset:'all'});
+      redraw();
+      break;
     case 'movePage':
       movePage = Number(id);
       document.querySelector('#results').innerHTML = results();
+      break;
+    case 'recordPeriod':
+      chooseRecordPeriod(id);
+      break;
+    case 'usageVehicle':
+      showVehicleHistory(id, true);
+      break;
+    case 'copyShipment':
+      copyShipment(id);
       break;
     case 'close':
       if (saving) break;
@@ -845,11 +973,41 @@ document.addEventListener('click', event => {
     case 'history':
       history(id);
       break;
+    case 'vehicleTrace':
+      showVehicleHistory(id);
+      break;
     case 'audit':
       auditDetail(Number(id));
       break;
     case 'auditWeek':
       auditWeekDetail(Number(id));
+      break;
+    case 'riskSettings':
+      showRiskSettings();
+      break;
+    case 'openRiskReview':
+      openRiskReview(id);
+      break;
+    case 'confirmRiskReview':
+      commitRiskReview();
+      break;
+    case 'backRiskReview':
+      if (!saving) auditDetail(data.audit.findIndex(entry => entry.reviewKey === modal.querySelector('[data-risk-review]')?.dataset.riskReview));
+      break;
+    case 'saveRiskSettings':
+      saveRiskSettings();
+      break;
+    case 'reviewRestore':
+      openRestoreReview(decodeURIComponent(id));
+      break;
+    case 'confirmRestoreStep':
+      confirmRestoreStep();
+      break;
+    case 'commitRestore':
+      commitRestore();
+      break;
+    case 'cancelRestore':
+      if (!saving) modal.close();
       break;
     case 'auditFilter':
       auditFilter = id;
@@ -873,9 +1031,14 @@ document.addEventListener('click', event => {
     case 'backup':
       openBackup();
       break;
-    case 'exportBackup':
-      downloadBackup();
+    case 'selectReturnExport':
+      selectReturnExport();
       break;
+    case 'downloadReturns': {
+      const scope = document.getElementById('returnExportScope');
+      exportData('exportReturns', {platform: platformFilter, status: scope.value, start: scope.dataset.start, end: scope.dataset.end});
+      break;
+    }
     default:
       openAction(action, id);
   }
@@ -904,8 +1067,15 @@ app.addEventListener('input', event => {
 });
 
 app.addEventListener('change', event => {
+  if (event.target.matches('[data-move-kind]')) {
+    moveKind = event.target.value;
+    movePage = 1;
+    app.querySelector('#results').innerHTML = results();
+    return;
+  }
   if (!event.target.matches('[data-platform-filter]')) return;
-  platformFilter = event.target.value;
+  if (page === 'moves' && movePlatformOverride !== null) movePlatformOverride = event.target.value;
+  else platformFilter = event.target.value;
   movePage = 1;
   redraw();
 });
@@ -1011,6 +1181,10 @@ modal.addEventListener('compositionend', event => {
 });
 
 modal.addEventListener('change', event => {
+  if (event.target.id === 'returnExportScope') {
+    document.getElementById('returnExportCount').textContent = '共 ' + returnExportRows(event.target.value,event.target.dataset).length + ' 条';
+    return;
+  }
   const input = event.target;
   if (input.name === 'productImage') prepareProductUpload(input);
   if (input.name === 'inboundSource') {
@@ -1025,7 +1199,10 @@ modal.addEventListener('change', event => {
     input.closest('.stock-reference').querySelector('[data-ship-qty]').disabled = !input.checked;
   }
 });
-modal.addEventListener('close', cancelLookup);
+modal.addEventListener('close', () => {
+  cancelLookup();
+  if (!modal.open) shipmentPickers.get(modal.querySelector('form'))?.cancelRequest();
+});
 modal.addEventListener('cancel', event => {
   if (saving || inboundDraft) event.preventDefault();
   if (!saving && inboundDraft) returnToInbound();
@@ -1047,7 +1224,9 @@ modal.addEventListener('submit', async event => {
   button.disabled = true;
   let refreshAfterError = false;
   try {
+    if (action.startsWith('edit') && !await confirmEditSave(form)) return;
     for (const input of form.querySelectorAll('[data-lookup]')) {
+      if (input.disabled || input.name === 'vehicleVenue') continue;
       const selected = input.value === input.dataset.selectedValue;
       if (input.dataset.lookup === 'venues') {
         fields.venueId = selected ? input.dataset.venueId : '';
@@ -1062,7 +1241,12 @@ modal.addEventListener('submit', async event => {
       if (fields.inboundSource) {
         fields.partner = fields.inboundSource === '__other__' ? fields.customSource : fields.inboundSource;
       }
-      if (action === 'ship' || action === 'editShip') {
+      if (action === 'ship' || action === 'editShip' || action === 'dispatchReturn') {
+        const picker = shipmentPickers.get(form);
+        if (picker) {
+          fields.vehicles = picker.vehicles();
+          delete fields.vehicleVenue;
+        }
         fields.stockItems = Object.keys(fields).filter(key => key.startsWith('ship-part:')).map(key => {
           const moveId = key.slice('ship-part:'.length);
           return {moveId, qty: fields['ship-qty:' + moveId]};
@@ -1108,7 +1292,7 @@ modal.addEventListener('submit', async event => {
   }
 });
 
-async function saveAction(action, id, fields, expectedRevision) {
+async function saveAction(action, id, fields, expectedRevision, message = '已保存') {
   const snapshot = await request(api, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-RC-Parts-CSRF': csrf},
@@ -1118,11 +1302,14 @@ async function saveAction(action, id, fields, expectedRevision) {
   revision = snapshot.revision;
   modal.close();
   redraw();
-  showToast('已保存');
+  showToast(message);
   return snapshot;
 }
 
 window.addEventListener('focus', () => {
   if (!modal.open && !document.activeElement?.matches('input, select')) refreshData();
 });
+window.setInterval(() => {
+  if (page === 'overview' && !document.hidden && !modal.open && !document.activeElement?.matches('input, select')) refreshData(true);
+}, 60000);
 refreshData();
