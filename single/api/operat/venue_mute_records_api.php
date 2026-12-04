@@ -172,8 +172,6 @@ try {
             $reason = substr($reason, 0, 255);
         }
 
-        $endTimestamp = time() + $durationSeconds;
-        $endTime = date('Y-m-d H:i:s', $endTimestamp);
         $createdCount = 0;
         $updatedCount = 0;
         $keptCount = 0;
@@ -181,6 +179,19 @@ try {
 
         try {
             $database->beginTransaction();
+
+            // 所有场地的禁言和处罚日志使用同一组时间。
+            $clockRows = $database->query(
+                "SELECT NOW() AS start_time,
+                        DATE_FORMAT(TIMESTAMPADD(SECOND, ?, NOW()), '%Y-%m-%d %H:%i:%s') AS end_time",
+                [$durationSeconds]
+            );
+            if (!$clockRows) {
+                throw new Exception('读取禁言起止时间失败');
+            }
+            $startTime = $clockRows[0]['start_time'];
+            $endTime = $clockRows[0]['end_time'];
+            $endTimestamp = strtotime($endTime);
 
             foreach ($venueRows as $venueRow) {
                 $venueId = intval($venueRow['id'] ?? 0);
@@ -194,9 +205,12 @@ try {
                      FROM banned_users
                      WHERE venue_id = ? AND banned_uid = ?
                      ORDER BY id DESC
-                     LIMIT 1",
+                     LIMIT 1 FOR UPDATE",
                     [$venueId, $bannedUid]
                 );
+                if ($historyRows === false) {
+                    throw new Exception('读取场地禁言记录失败，venue_id=' . $venueId);
+                }
 
                 if ($historyRows && count($historyRows) > 0) {
                     $recordId = intval($historyRows[0]['id']);
@@ -218,11 +232,11 @@ try {
                         "UPDATE banned_users
                          SET admin_uid = ?,
                              reason = ?,
-                             start_time = NOW(),
+                             start_time = ?,
                              end_time = ?,
                              updated_at = NOW()
                          WHERE id = ?",
-                        [$loginUid, $reason, $endTime, $recordId],
+                        [$loginUid, $reason, $startTime, $endTime, $recordId],
                         true
                     );
                     if ($ok === false) {
@@ -234,8 +248,8 @@ try {
                         "INSERT INTO banned_users
                             (admin_uid, venue_id, banned_uid, reason, start_time, end_time, created_at, updated_at)
                          VALUES
-                            (?, ?, ?, ?, NOW(), ?, NOW(), NOW())",
-                        [$loginUid, $venueId, $bannedUid, $reason, $endTime],
+                            (?, ?, ?, ?, ?, ?, NOW(), NOW())",
+                        [$loginUid, $venueId, $bannedUid, $reason, $startTime, $endTime],
                         true
                     );
                     if ($ok === false) {
@@ -243,6 +257,24 @@ try {
                     }
                     $createdCount++;
                 }
+            }
+
+            $appliedVenueCount = $createdCount + $updatedCount;
+            $logOk = $database->query(
+                "INSERT INTO voice_report_mute_logs
+                    (report_id, banned_uid, admin_uid, start_time, end_time, duration_seconds,
+                     reason, applied_venue_count, kept_venue_count)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    $reportId, $bannedUid, $loginUid, $startTime,
+                    $appliedVenueCount > 0 ? $endTime : null,
+                    $appliedVenueCount > 0 ? $durationSeconds : null,
+                    $reason, $appliedVenueCount, $keptCount
+                ],
+                true
+            );
+            if ($logOk !== 1) {
+                throw new Exception('写入禁言处罚日志失败');
             }
 
             $statusOk = $database->query(

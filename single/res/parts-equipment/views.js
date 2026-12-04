@@ -2,6 +2,7 @@ const pages={overview:['工作台','▦','掌握库存、出入库和设备使�
 pages.shipping=['发货记录','⇥','登记发给加盟商的货物，查询发货时间和物流信息。'];
 pages.repairs=['寄回与维修区','⚙','分别管理加盟商寄回收件和设备维修。'];
 pages.logistics=['发货与维修总览','▦','并排查看发货明细与维修进度。'];
+pages.firmware=['代码烧录查询区','⌘','按设备类型查找程序及其版本。'];
 pages.staff=['网页操作记录','◎','按周查看网页操作，点击日期范围展开该周的明细。'];
 const beijingCalendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
 function beijingToday(){return beijingCalendar.format(new Date())}
@@ -48,12 +49,12 @@ const button=(label,action,primary=false)=>showAction(action)?'<button type="but
 const link=(label,action)=>showAction(action)?'<button type="button" class="link" data-action="'+esc(action)+'">'+esc(label)+'</button>':'';
 const panel=(title,content,action='',extra='')=>'<section class="panel '+extra+'"><div class="section-head"><h2>'+title+'</h2>'+action+'</div>'+content+'</section>';
 const matches=(...fields)=>fields.join(' ').toLowerCase().includes(filter.trim().toLowerCase());
-function compactRecords(rows,columns,titleIndex,summaryIndexes=[],grid=false){
+function compactRecords(rows,columns,titleIndex,summaryIndexes=[],{grid=false,initiallyOpen=false}={}){
   const cards=rows.map(row=>{
     const fields=columns.flatMap((label,index)=>label==='操作'?[]:[[label,row[index]]]);
     const actionIndex=columns.indexOf('操作');
     const preview=summaryIndexes.map(index=>'<span class="record-preview">'+row[index]+'</span>').join('');
-    return logisticsCard(row[titleIndex],'',preview,fields,row[actionIndex]||'');
+    return logisticsCard(row[titleIndex],'',preview,fields,row[actionIndex]||'',initiallyOpen);
   });
   return cards.length&&grid?'<div class="logistics-cards stock-grid">'+cards.join('')+'</div>':logisticsCards(cards);
 }
@@ -71,13 +72,17 @@ function productImage(value){
 function productPrice(cents){
   return Number.isInteger(cents)?'¥ '+(cents/100).toFixed(2):'—';
 }
-function productDetails(info){
+function productDetails(info,name){
   info??={};
   const url=productUrl(info.url);
   const image=productImage(info.image);
-  const preview=image?'<img class="product-image" src="'+esc(image)+'" alt="商品图片" loading="lazy">':'—';
+  const label=esc(name||'商品图片');
+  const preview=image
+    ? '<button type="button" class="product-image-slot rc-photo-trigger" aria-haspopup="dialog" aria-label="放大查看 '+label+'">'
+      +'<img class="product-image" src="'+esc(image)+'" alt="'+label+'" loading="lazy"></button>'
+    : '<div class="product-image-slot">—</div>';
   return [productPrice(info.price),url?'<a class="link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">打开网购链接</a>':'—',
-    '<div class="product-image-slot">'+preview+'</div>'];
+    preview];
 }
 function partTitle(name,id){
   const title=esc(name);
@@ -91,7 +96,7 @@ function inventory(rows,short=false){
     ...(short?[]:[esc(code||'—'),esc(spec||'—')]),stockQuantity(qty)+' '+esc(unit),
     pill(stockQuantity(qty)<=min?'库存偏低':'库存正常',stockQuantity(qty)<=min?'warn':''),
     ...(editable?[link('编辑','edit:'+id)+'　'+link('编辑商品资料','editProduct:'+id)+'　'+link('撤销','deletePart:'+id)]:[])
-  ]),['配件',...(short?[]:['关联编号','规格']),'当前库存','状态',...(editable?['操作']:[])],0,[short?1:3],!short&&page==='stock');
+  ]),['配件',...(short?[]:['关联编号','规格']),'当前库存','状态',...(editable?['操作']:[])],0,[short?1:3],{grid:!short&&page==='stock'});
 }
 function catalogProducts(){
   return [...data.products.filter(row=>!row.deleted),...liveParts().map(row=>({id:row[7],name:row[1],info:row[8],partId:row[0]}))];
@@ -99,10 +104,10 @@ function catalogProducts(){
 function productCards(rows){
   return compactRecords(rows.map(({id,name,info,partId})=>[
     partTitle(name,id),
-    ...productDetails(info),
+    ...productDetails(info,name),
     account.canWrite ? link('编辑商品资料', (partId?'editProduct:':'editCatalog:') + (partId || id))
       + (partId ? '' : link('撤销','deleteCatalog:'+id)) : ''
-  ]), ['商品','参考价','购买链接','商品图片','操作'], 0, [1], true);
+  ]), ['商品','参考价','购买链接','商品图片','操作'], 0, [1], {grid:true, initiallyOpen:page==='products'});
 }
 function productSearchValues(row){
   return [row.name,row.id,row.info?.url,productPrice(row.info?.price)];
@@ -132,6 +137,7 @@ function redraw(){
   nav.innerHTML=Object.entries(pages).filter(([id])=>id!=='staff').map(([id,[name]])=>'<button class="'+(page===id?'active':'')+'" '+(page===id?'aria-current="page" ':'')+'data-action="page:'+id+'">'+mechIcon(id)+'<span class="nav-label">'+name+'</span>'+repairBadge(id)+'</button>').join('');
   document.querySelector('#crumb').textContent=pages[page][0];
   document.querySelector('#storageStatus').textContent=platformLabel(originPlatform)+' · '+account.name+(account.canWrite?' · 可登记':' · 只读');
+  if(page==='firmware'){ firmwareCatalog.render(); return; }
   if(page==='overview'){
     app.innerHTML=workspaceDirectory();
     return;
@@ -149,8 +155,8 @@ function redraw(){
 function logisticsCards(cards){
   return cards.length?'<div class="logistics-cards">'+cards.join('')+'</div>':'<p class="empty">暂无符合条件的记录</p>';
 }
-function logisticsCard(title,subtitle,status,fields,actions=''){
-  return '<details class="logistics-card"><summary class="record-summary"><span class="record-heading">'+title+'</span>'+(subtitle?'<span class="record-subtitle">'+esc(subtitle)+'</span>':'')+status+'</summary>'+
+function logisticsCard(title,subtitle,status,fields,actions='',initiallyOpen=false){
+  return '<details class="logistics-card"'+(initiallyOpen?' open':'')+'><summary class="record-summary"><span class="record-heading">'+title+'</span>'+(subtitle?'<span class="record-subtitle">'+esc(subtitle)+'</span>':'')+status+'</summary>'+
     recordDetails(fields,actions)+'</details>';
 }
 function recordDetails(fields,actions){

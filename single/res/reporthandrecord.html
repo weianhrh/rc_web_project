@@ -790,6 +790,51 @@
         return '暂无';
       }
 
+      function formatMuteDuration(seconds) {
+        if (seconds === null || seconds === undefined) return '';
+        let remaining = Number(seconds);
+        if (!Number.isSafeInteger(remaining) || remaining < 0) return '';
+
+        const units = [[86400, '天'], [3600, '小时'], [60, '分钟'], [1, '秒']];
+        const parts = [];
+        for (const [unitSeconds, label] of units) {
+          const amount = Math.floor(remaining / unitSeconds);
+          if (amount > 0) parts.push(`${amount}${label}`);
+          remaining %= unitSeconds;
+        }
+        return parts.join('') || '0秒';
+      }
+
+      function muteTimeRow(startTime, endTime) {
+        return row('禁言时间', `${startTime || '暂无'} - ${endTime || '暂无'}`);
+      }
+
+      function renderMuteRecord(mute) {
+        if (mute === undefined) return row('禁言记录', '暂时无法读取');
+        if (mute === null) return row('禁言记录', '暂无禁言记录');
+
+        const permanent = Number(mute.is_permanent) === 1;
+        return [
+          row('最近禁言场地', getVenueText(mute)),
+          muteTimeRow(mute.start_time, permanent ? '永久' : mute.end_time),
+          row('禁言时长', permanent ? '永久' : formatMuteDuration(mute.duration_seconds))
+        ].join('');
+      }
+
+      function renderReportMute(report) {
+        const log = report.mute_log;
+        if (!log) return renderMuteRecord(report.mute_record);
+
+        if (Number(log.applied_venue_count) === 0) {
+          return row('禁言处理', '沿用原有禁言') + (report.mute_record ? renderMuteRecord(report.mute_record) : '');
+        }
+
+        return [
+          muteTimeRow(log.start_time, log.end_time),
+          row('禁言时长', formatMuteDuration(log.duration_seconds))
+        ].join('');
+      }
+
       function renderDriveReport(report) {
         const imgUrl = normalizeImageUrl(report.image_url);
         const typeText = report.report_content || report.report_type || '普通驾驶投诉';
@@ -835,6 +880,7 @@
             ${row(targetLabel + '名称', report.target_name || '')}
             ${row('举报内容', report.report_content || '')}
             ${report.notes ? row('备注', report.notes) : ''}
+            ${report.target_kind === 'user' ? renderReportMute(report) : ''}
             ${imgRow(imgUrl)}
           </div>
         `;

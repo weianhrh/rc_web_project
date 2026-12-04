@@ -309,7 +309,8 @@ async function refreshData(onlyIfChanged = false) {
   try {
     const snapshot = await request(api);
     if (snapshot.revision >= revision) {
-      const needsRedraw = !onlyIfChanged || snapshot.revision !== revision || originPlatform !== snapshot.originPlatform
+      const forceRedraw = !onlyIfChanged && !document.documentElement.classList.contains('rc-photo-previewing');
+      const needsRedraw = forceRedraw || snapshot.revision !== revision || originPlatform !== snapshot.originPlatform
         || account.name !== snapshot.account.name || account.canWrite !== snapshot.account.canWrite;
       originPlatform = snapshot.originPlatform || 'RC';
       connectedPlatforms = snapshot.connectedPlatforms || ['RC'];
@@ -922,6 +923,7 @@ document.addEventListener('click', event => {
   switch (action) {
     case 'page':
       if (!Object.hasOwn(pages, id)) return;
+      if (id === 'firmware') firmwareCatalog.directory();
       page = id;
       filter = '';
       globalQuery = '';
@@ -1055,7 +1057,7 @@ document.addEventListener('keydown', event => {
 
 app.addEventListener('input', event => {
   const input = event.target;
-  if (input.type !== 'search') return;
+  if (input.type !== 'search' || page === 'firmware') return;
   if (input.id === 'globalSearch') {
     globalQuery = input.value;
     renderGlobal();
@@ -1307,7 +1309,8 @@ async function saveAction(action, id, fields, expectedRevision, message = 'å·²ä¿
 }
 
 window.addEventListener('focus', () => {
-  if (!modal.open && !document.activeElement?.matches('input, select')) refreshData();
+  if (document.documentElement.classList.contains('rc-photo-previewing')) return;
+  if (page !== 'firmware' && !modal.open && !document.activeElement?.matches('input, select')) refreshData(page === 'products' || Boolean(globalQuery));
 });
 window.setInterval(() => {
   if (page === 'overview' && !document.hidden && !modal.open && !document.activeElement?.matches('input, select')) refreshData(true);

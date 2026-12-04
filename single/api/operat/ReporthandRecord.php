@@ -39,6 +39,99 @@ function appendDateWhere(&$where, &$params, $field, $startDate, $endDate, $isDat
     }
 }
 
+function attachMuteLogs($database, &$reports) {
+    $reportIds = [];
+    foreach ($reports as $index => $report) {
+        if ($report['target_kind'] === 'user') {
+            $reportIds[$index] = $report['id'];
+        }
+    }
+    if (!$reportIds) {
+        return;
+    }
+
+    $ids = array_values(array_unique($reportIds));
+    $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+    // 优先展示最近一次实际执行的处罚，其次展示沿用原禁言的处理结果。
+    $sql = "SELECT report_id, banned_uid, start_time, end_time, duration_seconds,
+                   applied_venue_count, kept_venue_count
+            FROM voice_report_mute_logs
+            WHERE report_id IN ({$placeholders})
+            ORDER BY (applied_venue_count > 0) DESC, id DESC";
+    try {
+        $rows = $database->query($sql, $ids);
+    } catch (mysqli_sql_exception $e) {
+        error_log('读取投诉处罚日志失败: ' . $e->getMessage());
+        return;
+    }
+    if ($rows === false) {
+        return;
+    }
+
+    $logs = [];
+    foreach ($rows as $row) {
+        $key = $row['report_id'] . ':' . $row['banned_uid'];
+        $logs[$key] = $logs[$key] ?? $row;
+    }
+    foreach ($reportIds as $index => $reportId) {
+        $uid = ltrim((string)$reports[$index]['target_id'], '0');
+        $key = $reportId . ':' . $uid;
+        if (isset($logs[$key])) {
+            $reports[$index]['mute_log'] = $logs[$key];
+        }
+    }
+}
+
+function attachLatestMuteRecords($database, &$reports, $venueId) {
+    $reportUids = [];
+    foreach ($reports as $index => $report) {
+        if ($report['target_kind'] === 'user' && empty($report['mute_log']['applied_venue_count'])) {
+            $uid = (string)$report['target_id'];
+            $reportUids[$index] = preg_match('/^[0-9]+$/D', $uid) ? (int)$uid : 0;
+        }
+    }
+
+    $uids = array_values(array_unique(array_filter($reportUids)));
+    $latestByUid = [];
+    if ($uids) {
+        $placeholders = implode(', ', array_fill(0, count($uids), '?'));
+        $where = "b.banned_uid IN ({$placeholders})";
+        $params = $uids;
+        if ($venueId !== null) {
+            $where .= ' AND b.venue_id = ?';
+            $params[] = $venueId;
+        }
+
+        // 全场禁言会按场地写入多条记录，批量查询后只取每个 UID 最新的一条。
+        $sql = "SELECT b.banned_uid, b.venue_id, v.venue_name,
+                       DATE_FORMAT(b.start_time, '%Y-%m-%d %H:%i:%s') AS start_time,
+                       DATE_FORMAT(b.end_time, '%Y-%m-%d %H:%i:%s') AS end_time,
+                       NULLIF(CAST(b.end_time AS CHAR), '') IS NULL AS is_permanent,
+                       TIMESTAMPDIFF(SECOND, b.start_time, b.end_time) AS duration_seconds
+                FROM banned_users b
+                LEFT JOIN venues v ON v.id = b.venue_id
+                WHERE {$where}
+                ORDER BY b.start_time DESC, b.id DESC";
+        try {
+            $rows = $database->query($sql, $params);
+        } catch (mysqli_sql_exception $e) {
+            error_log('读取投诉历史中的禁言记录失败: ' . $e->getMessage());
+            return;
+        }
+        if ($rows === false) {
+            return;
+        }
+        foreach ($rows as $row) {
+            $uid = (int)$row['banned_uid'];
+            $latestByUid[$uid] = $latestByUid[$uid] ?? $row;
+        }
+    }
+
+    foreach ($reportUids as $index => $uid) {
+        $reports[$index]['mute_record'] = $latestByUid[$uid] ?? null;
+    }
+}
+
 // 获取当前用户
 $session_token = $_COOKIE['session_token'] ?? null;
 if (!$session_token) {
@@ -286,6 +379,12 @@ $dataSql = "
 ";
 
 $reports = $database->query($dataSql, $params) ?: [];
+attachMuteLogs($database, $reports);
+$muteVenueId = (int)$userVenueId;
+if (isAdminRole($role_id)) {
+    $muteVenueId = $useVenueFilter ? (int)$venue_id : null;
+}
+attachLatestMuteRecords($database, $reports, $muteVenueId);
 
 $database->close();
 

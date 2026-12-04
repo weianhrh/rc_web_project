@@ -16,10 +16,15 @@ try {
         if (empty($account['canWrite']) || !is_string($token) || $token === '' || !hash_equals(partsCsrf($account, false), $token)) {
             throw new PartsEquipmentError('请刷新页面后再提交。', 403);
         }
-        $request = ['op' => 'save', 'input' => partsReadPayload(partsReadBody(1048576))];
+        $input = partsReadPayload(partsReadBody(1048576));
+        $request = isset($_GET['firmware'])
+            ? ['op' => 'firmwareWrite', 'action' => $_GET['firmware'], 'input' => $input]
+            : ['op' => 'save', 'input' => $input];
     } elseif ($method !== 'GET') {
         header('Allow: GET, POST');
         throw new PartsEquipmentError('请求方式无效。', 405);
+    } elseif (isset($_GET['firmware'])) {
+        $request = ['op' => 'firmwareRead', 'action' => $_GET['firmware'], 'input' => $_GET];
     } elseif (isset($_GET['image'])) {
         $request = ['op' => 'image', 'image' => $_GET['image']];
     } elseif (isset($_GET['lookup'])) {

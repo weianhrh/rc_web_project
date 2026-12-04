@@ -356,6 +356,10 @@ function partsHub(mysqli $connection, array $account, array $request): array
 {
     $account['originPlatform'] = $account['originPlatform'] ?? 'RC';
     switch ($request['op'] ?? '') {
+        case 'firmwareRead':
+        case 'firmwareWrite':
+            require_once __DIR__ . '/Firmware.php';
+            return partsFirmware($connection, $account, $request);
         case 'snapshot':
             $snapshot = partsSnapshot($connection);
             return [
