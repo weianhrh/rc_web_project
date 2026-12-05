@@ -326,6 +326,45 @@ function banVenueDevices(Database $database, RedisHelper $redisHelper, int $venu
     return ['ok' => $ok, 'fail' => $fail, 'total' => count($devices)];
 }
 
+function addVehicleOccupancyStatus(array $vehicles): array {
+    try {
+        $occupancyRedis = new RedisHelper();
+        $occupancyRedis->connect('127.0.0.1', 6379, 1);
+        $redis = $occupancyRedis->getNative();
+        $redis->setOption(Redis::OPT_READ_TIMEOUT, 1);
+        if (!$redis->select(12)) {
+            throw new RuntimeException('无法选择 Redis DB12');
+        }
+
+        $vehicleIndexes = [];
+        $redis->multi(Redis::PIPELINE);
+        foreach ($vehicles as $index => $vehicle) {
+            $serialNumber = (string)($vehicle['serial_number'] ?? '');
+            if ($serialNumber === '') {
+                continue;
+            }
+            $redis->exists($serialNumber);
+            $vehicleIndexes[] = $index;
+        }
+
+        $occupied = $redis->exec();
+        if (!is_array($occupied) || count($occupied) !== count($vehicleIndexes)) {
+            throw new RuntimeException('Redis DB12 占用查询返回异常');
+        }
+
+        foreach ($vehicleIndexes as $offset => $index) {
+            if ($occupied[$offset] > 0) {
+                // 列表显示使用临时占用状态，修改设备表单使用原始 status。
+                $vehicles[$index]['display_status'] = '占有';
+            }
+        }
+    } catch (Exception $e) {
+        error_log('设备管理读取 Redis DB12 占用失败：' . $e->getMessage());
+    }
+
+    return $vehicles;
+}
+
 if (isset($input['ban'])) { 
     $serial_number = $input['serial_number']; 
     $ban_status = $input['id']; // 0 = 解封，1 = 封禁 
@@ -576,6 +615,7 @@ if (isset($input['update_bind'])) {
 } 
 
 if (isset($_GET['get_vehicles'])) {
+    header('Cache-Control: no-store');
     // 解封车辆
     $database->query("UPDATE vehicles v
         JOIN (SELECT serial_number FROM device_bans WHERE ban_end_time <= NOW() AND status = 1) AS db
@@ -672,6 +712,9 @@ if (isset($_GET['get_vehicles'])) {
         $sql .= " WHERE " . implode(" AND ", $where);
     }
     $vehicles = $database->query($sql, $params);
+    if ($vehicles) {
+        $vehicles = addVehicleOccupancyStatus($vehicles);
+    }
 
     echo json_encode(['code' => 0, 'msg' => '成功', 'data' => ['vehicles' => $vehicles]]);
     exit;

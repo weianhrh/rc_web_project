@@ -168,13 +168,37 @@
             cursor: pointer;
             transition: background-color 0.3s;
         }
-        #search-input {
-            padding: 6px 10px;
+        .franchise-filters {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+            margin: 4px 16px 0;
+        }
+
+        .franchise-filters label {
+            display: grid;
+            gap: 4px;
+            font-size: 13px;
+            color: #475569;
+        }
+
+        .franchise-filters input {
+            width: 100%;
+            min-width: 0;
+            padding: 7px 10px;
             border: 1px solid #ddd;
             border-radius: 8px;
-            outline: none;
-            min-width: 150px;       /* PC 上不要太小 */
-            flex: 1 0 auto;         /* 在 PC 上能稍微拉伸一点 */
+        }
+
+        .franchise-filters input:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 1px;
+        }
+
+        .franchise-search-empty {
+            margin: 20px 16px 0;
+            color: #475569;
+            font-size: 14px;
         }
 
         @media (max-width: 1080px) { 
@@ -193,10 +217,12 @@
                 width: 100%;
             }
         
-            /* 搜索框在手机上占满一行 */
-            #search-input {
-                flex: 1 0 100%;
-                width: 100%;
+        }
+
+        @media (max-width: 720px) {
+            .franchise-filters {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                margin-inline: 0;
             }
         }
 
@@ -238,6 +264,33 @@
             const keepPwWrap     = document.getElementById('keep-pw-wrap');
             const keepPwCheckbox = document.getElementById('keep-password');
             const pwInputWrap    = document.getElementById('pw-input-wrap');
+
+            const filters = document.getElementById('franchise-filters');
+            const usernameSearch = document.getElementById('search-username');
+            const venueIdSearch = document.getElementById('search-venue-id');
+            const venueNameSearch = document.getElementById('search-venue-name');
+            const uidSearch = document.getElementById('search-uid');
+            const emptySearch = document.getElementById('franchise-search-empty');
+
+            function filterAccounts() {
+                const username = usernameSearch.value.trim().toLowerCase();
+                const venueId = venueIdSearch.value.trim();
+                const venueName = venueNameSearch.value.trim().toLowerCase();
+                const uid = uidSearch.value.trim();
+                let hasMatches = false;
+
+                for (const card of container.children) {
+                    const account = card.dataset;
+                    const matches = account.username.includes(username)
+                        && (!venueId || account.venueId === venueId)
+                        && account.venueName.includes(venueName)
+                        && (!uid || account.uid === uid);
+                    card.hidden = !matches;
+                    if (matches) hasMatches = true;
+                }
+
+                emptySearch.hidden = hasMatches || !(username || venueId || venueName || uid);
+            }
  
             // 用户名变化：仅在新增模式下自动生成密码
             usernameInput.addEventListener('input', function () {
@@ -292,6 +345,10 @@
                     users.forEach(item => { 
                         const pricingItem = document.createElement('div');   
                         pricingItem.classList.add('pricing-item');   
+                        pricingItem.dataset.username = String(item.username ?? '').trim().toLowerCase();
+                        pricingItem.dataset.venueId = String(item.venue_id ?? '').trim();
+                        pricingItem.dataset.venueName = String(item.venue_name ?? '').trim().toLowerCase();
+                        pricingItem.dataset.uid = String(item.uid ?? '').trim();
                         pricingItem.innerHTML = ` 
                             <div class="label">ID</div> 
                             <div class="value">${item.id}</div>   
@@ -331,6 +388,9 @@
                         `; 
                         container.appendChild(pricingItem);   
                     }); 
+
+                    filters.addEventListener('input', filterAccounts);
+                    filterAccounts();
  
                     // 填充场地下拉框选项 
                     fetch('https://open.rcwulian.cn/api/franchise/FranchiseManagement.php', { 
@@ -511,26 +571,6 @@
                 const selectedVenueId = this.value;  
                 console.log('选中的场地 ID:', selectedVenueId); 
             }); 
-            // =============================
-            // 🔍 模糊搜索功能
-            // =============================
-            const searchInput = document.getElementById('search-input');
-            
-            searchInput.addEventListener('input', function () {
-                const keyword = this.value.trim().toLowerCase();
-    
-                // ✅ 改成只在列表容器里找卡片：
-                const items = container.querySelectorAll('.pricing-item');
-            
-                items.forEach(item => {
-                    const text = item.innerText.toLowerCase();
-                    if (text.includes(keyword)) {
-                        item.style.display = 'grid';
-                    } else {
-                        item.style.display = 'none';
-                    }
-                });
-            });
 
         }); 
     </script> 
@@ -547,17 +587,23 @@
                         加盟申请
                         <span id="franchise-count" class="badge" style="display:none;">0</span>
                     </button>
-                
-                    <!-- 🔍 模糊搜索框 -->
-                    <input 
-                        type="text" 
-                        id="search-input" 
-                        placeholder="搜索用户名 / 场地 / UID ..." 
-                  
-                    >
                 </div>
-
             </div>
+            <div class="franchise-filters" id="franchise-filters">
+                <label>用户名 / 手机号
+                    <input type="search" id="search-username" autocomplete="off">
+                </label>
+                <label>场地 ID
+                    <input type="search" id="search-venue-id" inputmode="numeric" autocomplete="off">
+                </label>
+                <label>场地名称
+                    <input type="search" id="search-venue-name" autocomplete="off">
+                </label>
+                <label>绑定 UID
+                    <input type="search" id="search-uid" inputmode="numeric" autocomplete="off">
+                </label>
+            </div>
+            <div class="franchise-search-empty" id="franchise-search-empty" role="status" hidden>没有匹配的账号</div>
             <div id="list-container"></div> 
         </div> 
     </div> 

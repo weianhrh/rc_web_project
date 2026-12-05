@@ -1,5 +1,12 @@
 [
     {
+        "id": "mcn-finance-summary",
+        "title": "MCN财务汇总",
+        "href": "mcn_finance.html",
+        "page": "mcn_finance.html",
+        "icon": "fas fa-file-invoice-dollar"
+    },
+    {
         "id": "voice-room-recommendation",
         "title": "语音房限时推荐",
         "href": "voice_room_recommendation.html",

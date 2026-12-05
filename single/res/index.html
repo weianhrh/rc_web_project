@@ -1094,6 +1094,8 @@ body.all-venue-mode #nav-container {
         display: none !important;
       }
     </style>
+<link rel="stylesheet" href="/res/venue-promotion-traffic.css?v=20261205-3">
+<script src="/res/venue-promotion-traffic.js?v=20261205-3" defer></script>
 </head>
 <body>
     <div class="dashboard-card">
@@ -1104,6 +1106,7 @@ body.all-venue-mode #nav-container {
     <div class="venue-title-left">
       <span id="venue-name">场地名称</span>
       <span id="venue-id">(场地ID: 加载中)</span>
+      <span id="promotion-traffic-wrap" hidden><label class="promotion-traffic-label" for="promotion-traffic-switch">接受推广流量<input id="promotion-traffic-switch" type="checkbox" role="switch" aria-label="接受推广流量" disabled></label><span id="promotion-traffic-status" role="status" aria-live="polite">读取中</span><button id="promotion-traffic-retry" type="button" title="重新读取推广流量状态" aria-label="重新读取推广流量状态" hidden><i class="fas fa-sync-alt"></i></button><span id="promotion-traffic-message" role="status" aria-live="polite"></span></span>
     </div>
 
     <label class="venue-switcher-wrap" id="venue-switcher-wrap" for="venue-switcher" hidden>
@@ -1175,7 +1178,7 @@ body.all-venue-mode #nav-container {
         <i class="fas fa-car-side metric-icon"></i>
     </div>
     <div class="metric-item">
-        <div class="metric-label">海外设备收益</div>
+        <div class="metric-label" id="reportTrafficIncomeLabel">今日推广流量收益</div>
         <div class="metric-value" id="queue-length">¥0.00</div>
         <i class="fas fa-globe-asia metric-icon"></i>
     </div>
@@ -1371,6 +1374,7 @@ body.all-venue-mode #nav-container {
 
             const data = result.data;
             const dayLabel = isAll && data.period === 'yesterday' ? '昨日' : '今日';
+            document.getElementById('reportTrafficIncomeLabel').textContent = `${dayLabel}推广流量收益`;
             document.getElementById('reportIncomeLabel').textContent = `预估${dayLabel}收益`;
             document.getElementById('reportPromotionLabel').textContent = isAll ? `${dayLabel}预估推广收益` : '预估推广收益';
             if (isAll) {
@@ -1381,6 +1385,7 @@ body.all-venue-mode #nav-container {
             }
             window.__allVenueReadonly = isAll;
             window.__venueId = isAll ? null : data.venue_id;
+            window.dispatchEvent(new CustomEvent('workspace-venue-ready', { detail: { venue_id: window.__venueId, read_only: isAll } }));
             document.body.classList.toggle('all-venue-mode', isAll);
             document.getElementById('allVenueReadonlyNotice').hidden = !isAll;
             document.getElementById('venue-name').textContent = data.venue_name || '场地名称';

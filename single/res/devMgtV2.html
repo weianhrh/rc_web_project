@@ -2003,7 +2003,10 @@ function renderDevices(devices = allDevices) {
     const onlyOnline = document.getElementById('filter-online').checked;
 
     const finalDevices = onlyOnline
-        ? devices.filter(device => device.status === '在线' || device.status === '占有')
+        ? devices.filter(device => {
+            const displayStatus = device.display_status ?? device.status;
+            return displayStatus === '在线' || displayStatus === '占有';
+        })
         : devices;
 
     if (!finalDevices.length) {
@@ -2233,12 +2236,13 @@ function displayDevices(devices) {
         card.classList.add('device-card');
         card.setAttribute('data-device', JSON.stringify(device));
 
+        const displayStatus = device.display_status ?? device.status;
         const statusClass =
-            device.status === '在线'
+            displayStatus === '在线'
                 ? 'badge-online'
-                : device.status === '离线'
+                : displayStatus === '离线'
                 ? 'badge-offline'
-                : device.status === '占有'
+                : displayStatus === '占有'
                 ? 'badge-busy'
                 : 'badge-default';
 
@@ -2279,7 +2283,7 @@ function displayDevices(devices) {
                         ${deviceNameHtml}
                     </div>
                     <div class="device-status-badges">
-                        <span class="device-badge ${statusClass}">${device.status || '未知'}</span>
+                        <span class="device-badge ${statusClass}">${displayStatus || '未知'}</span>
                         <span class="device-badge ${banClass}">${device.is_banned ? '已封禁' : '未封禁'}</span>
                         <span class="device-badge badge-share">${device.sharing_status || '未知'}</span>
                     </div>
