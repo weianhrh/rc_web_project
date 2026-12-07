@@ -1,6 +1,7 @@
 <?php
 require_once '../Database.php';
 require_once '../RedisHelper.php';
+require_once __DIR__ . '/../lib/vehicle_deletion.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -140,13 +141,14 @@ function unbanDeviceBySerial($conn, $redisHelper, $serialNumber, $source = '', $
         $banId = $banRow ? (int)$banRow['id'] : 0;
 
         // 设备恢复共享状态
+        $activeVehicle = rc_vehicle_active_sql();
         executeSql(
             $conn,
             "UPDATE vehicles 
              SET is_banned = 0,
                  sharing_status = '正在共享',
                  start_status = 'true'
-             WHERE serial_number = ?",
+             WHERE serial_number = ? AND {$activeVehicle}",
             "s",
             [$serialNumber]
         );

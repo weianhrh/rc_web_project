@@ -1,5 +1,6 @@
 <?php
 require_once '../Database.php'; // 确保正确的路径
+require_once __DIR__ . '/../lib/vehicle_deletion.php';
 // /api/vehicle/getVehicleList.php
 // 创建数据库连接
 $database = new Database();
@@ -23,6 +24,7 @@ if (!$user || !$user['role_id']) {
 
 $role_id = $user['role_id'];
 $bind_site = $user['bind_site'] ?? null; // 假设用户表中包含 bind_site 字段
+$activeVehicle = rc_vehicle_active_sql();
 
 // 构建查询语句，根据用户角色和站点进行数据过滤
 $sql = "SELECT 
@@ -50,11 +52,11 @@ $sql = "SELECT
             share_name, 
             image_device_serial, 
             bk_image_device_serial
-        FROM vehicles";
+        FROM vehicles WHERE {$activeVehicle}";
 
 // 如果用户不是管理员，限制他们只能看到特定站点的车辆
 if (!in_array($role_id, [1, 2], true)) {
-    $sql .= " WHERE bind_site = ?";
+    $sql .= " AND bind_site = ?";
     $params[] = $user['venue_id'];
 } else {
     $params = [];

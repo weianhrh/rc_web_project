@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/../lib/vehicle_deletion.php';
 
 function out($code, $msg, $data = array(), $httpCode = 200) {
     // This site replaces non-200 API responses with an HTML error page.
@@ -12,12 +13,13 @@ function out($code, $msg, $data = array(), $httpCode = 200) {
 
 function restore_vehicle_states($database, $states) {
     if (!is_array($states)) return;
+    $activeVehicle = rc_vehicle_active_sql();
     foreach ($states as $state) {
         $id = isset($state['id']) ? (int)$state['id'] : 0;
         $sharingStatus = array_key_exists('sharing_status', $state) ? $state['sharing_status'] : null;
         if ($id > 0) {
             $restored = $database->query(
-                'UPDATE vehicles SET sharing_status = ? WHERE id = ?',
+                "UPDATE vehicles SET sharing_status = ? WHERE id = ? AND {$activeVehicle}",
                 array($sharingStatus, $id),
                 true
             );
@@ -82,6 +84,7 @@ $operatorId = (int)(isset($adminUser['id']) ? $adminUser['id'] : (isset($adminUs
 cleanup_expired_locks($database);
 
 if ($action === 'list') {
+    $activeVehicle = rc_vehicle_active_sql('v');
     $venueScopeSql = $roleId === 3 ? ' AND v.bind_site = ?' : '';
     $venueScopeParams = $roleId === 3 ? array($venueId) : array();
     $rows = $database->query(
@@ -103,7 +106,7 @@ if ($action === 'list') {
            ON v.image_device_serial = CAST(di.id AS CHAR)
            OR v.bk_image_device_serial = CAST(di.id AS CHAR)
          LEFT JOIN vehicle_control_settings vcs ON vcs.serial_number = v.serial_number
-         WHERE di.room_id IS NOT NULL AND di.room_id <> ''
+         WHERE di.room_id IS NOT NULL AND di.room_id <> '' AND {$activeVehicle}
          {$venueScopeSql}
          GROUP BY di.id, di.device_id, di.room_id, di.rtc_user_id
          ORDER BY di.device_id DESC",
@@ -116,6 +119,7 @@ if ($action === 'list') {
 if (!preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $roomId)) out(400, 'room_id 格式错误');
 
 if ($action === 'acquire') {
+    $activeVehicle = rc_vehicle_active_sql();
     $database->beginTransaction();
     try {
         $existing = $database->query(
@@ -141,10 +145,10 @@ if ($action === 'acquire') {
         $deviceId = (string)$deviceRows[0]['device_id'];
         $deviceReferenceId = (string)$deviceRows[0]['id'];
         $vehicles = $database->query(
-            'SELECT id, serial_number, name, bind_site, sharing_status, driver_id, Reservation_lock
+            "SELECT id, serial_number, name, bind_site, sharing_status, driver_id, Reservation_lock
              FROM vehicles
-             WHERE image_device_serial = ? OR bk_image_device_serial = ?
-             FOR UPDATE',
+             WHERE (image_device_serial = ? OR bk_image_device_serial = ?) AND {$activeVehicle}
+             FOR UPDATE",
             array($deviceReferenceId, $deviceReferenceId)
         );
         if (!$vehicles) {

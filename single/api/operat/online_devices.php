@@ -43,6 +43,7 @@ function fetchVehiclesBySerials(Database $db, array $serials) {
     // image_device_room_id 通过 device_information.room_id 补出来，用于前端显示房间号。
     $sql = "SELECT
               v.serial_number,
+              d.id AS deletion_id,
               v.name,
               v.photo_url,
               v.bind_site,
@@ -58,13 +59,14 @@ function fetchVehiclesBySerials(Database $db, array $serials) {
                 LIMIT 1
               ) AS image_device_room_id
             FROM vehicles v
+            LEFT JOIN vehicle_deletion_logs d ON d.vehicle_id = v.id
             WHERE v.serial_number IN ($placeholders)";
 
     $rows = $db->query($sql, $chunk);
-    if ($rows === false) continue;
+    if ($rows === false) throw new RuntimeException('读取在线设备资料失败');
 
     foreach ($rows as $r) {
-      $resultMap[$r['serial_number']] = $r;
+      $resultMap[strtolower((string)$r['serial_number'])] = $r;
     }
   }
 
@@ -111,7 +113,8 @@ try {
 
   $devices = [];
   foreach ($onlineSerials as $sn) {
-    $v = $vehicleMap[$sn] ?? null;
+    $v = $vehicleMap[strtolower((string)$sn)] ?? null;
+    if (isset($v['deletion_id'])) continue;
     $ri = $redisInfoMap[$sn] ?? null;
 
     $devices[] = [

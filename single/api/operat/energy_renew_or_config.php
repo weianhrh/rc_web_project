@@ -1,9 +1,11 @@
 <?php
 require_once '../Database.php';
+require_once __DIR__ . '/../lib/vehicle_deletion.php';
 header('Content-Type: application/json; charset=utf-8');
 date_default_timezone_set('Asia/Singapore');
 
 $db = new Database();
+$activeVehicle = rc_vehicle_active_sql();
 $session_token = $_COOKIE['session_token'] ?? null;
 
 function jsonOut($code, $msg, $data = [])
@@ -91,6 +93,7 @@ function getVenueListByRole($db, $roleId, $venueId)
 
 function getVehicleListByVenue($db, $venueId)
 {
+    $activeVehicle = rc_vehicle_active_sql();
     return $db->query(
         "SELECT
             id,
@@ -105,7 +108,7 @@ function getVehicleListByVenue($db, $venueId)
             photo_url,
             updated_at
          FROM vehicles
-         WHERE bind_site = ?
+         WHERE bind_site = ? AND {$activeVehicle}
          ORDER BY id DESC",
         [$venueId]
     );
@@ -219,7 +222,7 @@ if ($action === 'occupy') {
             updated_at
          FROM vehicles
          WHERE id = ?
-           AND bind_site = ?
+           AND bind_site = ? AND {$activeVehicle}
          LIMIT 1",
         [$vehicle_id, $venue_id]
     );
@@ -266,7 +269,7 @@ if ($action === 'occupy') {
             status = '占有',
             vehicle_status = '开始围观'
          WHERE id = ?
-           AND bind_site = ?
+           AND bind_site = ? AND {$activeVehicle}
          LIMIT 1",
         [$ownerUid, $driverAlias, $vehicle_id, $venue_id],
         true
@@ -286,7 +289,7 @@ if ($action === 'occupy') {
                 driver_id,
                 updated_at
              FROM vehicles
-             WHERE id = ?
+             WHERE id = ? AND {$activeVehicle}
              LIMIT 1",
             [$vehicle_id]
         );
@@ -311,7 +314,7 @@ if ($action === 'occupy') {
             driver_id,
             updated_at
          FROM vehicles
-         WHERE id = ?
+         WHERE id = ? AND {$activeVehicle}
          LIMIT 1",
         [$vehicle_id]
     );
@@ -349,7 +352,7 @@ if ($action === 'restore') {
             updated_at
          FROM vehicles
          WHERE id = ?
-           AND bind_site = ?
+           AND bind_site = ? AND {$activeVehicle}
          LIMIT 1",
         [$vehicle_id, $venue_id]
     );
@@ -373,7 +376,7 @@ if ($action === 'restore') {
             driver_id = NULL,
             driver = NULL
          WHERE id = ?
-           AND bind_site = ?
+           AND bind_site = ? AND {$activeVehicle}
          LIMIT 1",
         [$vehicle_id, $venue_id],
         true
@@ -393,7 +396,7 @@ if ($action === 'restore') {
                 driver_id,
                 updated_at
              FROM vehicles
-             WHERE id = ?
+             WHERE id = ? AND {$activeVehicle}
              LIMIT 1",
             [$vehicle_id]
         );
@@ -422,7 +425,7 @@ if ($action === 'restore') {
             driver_id,
             updated_at
          FROM vehicles
-         WHERE id = ?
+         WHERE id = ? AND {$activeVehicle}
          LIMIT 1",
         [$vehicle_id]
     );

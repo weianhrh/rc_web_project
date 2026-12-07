@@ -2,6 +2,7 @@
 //  /api/venue/VenuesManagement.php
 require_once '../Database.php';  
 require_once '../RedisHelper.php';
+require_once __DIR__ . '/../lib/vehicle_deletion.php';
  
 // 创建数据库连接 
 $database = new Database(); 
@@ -535,12 +536,13 @@ elseif ($action === 'unban_venue') {
         $stmt->execute();
 
         // 5️⃣ 解封该场地当前绑定的全部车辆
+        $activeVehicle = rc_vehicle_active_sql();
         $updateVehiclesSql = "
             UPDATE vehicles
             SET is_banned = 0,
                 sharing_status = '正在共享',
                 start_status = 'true'
-            WHERE bind_site = ?
+            WHERE bind_site = ? AND {$activeVehicle}
         ";
         $stmt = $conn->prepare($updateVehiclesSql);
         $stmt->bind_param('i', $venue_id);
