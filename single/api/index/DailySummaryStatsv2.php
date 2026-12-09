@@ -1,5 +1,8 @@
 <?php
-require_once '../Database.php'; // Ensure correct path
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/../venue/IncomeRevenueChannels.php';
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: private, no-store');
 date_default_timezone_set('Asia/Shanghai');
 // api/index/DailySummaryStatsv2.php
 // Check for session token in cookie
@@ -31,8 +34,46 @@ $today = date('Y-m-d');
 // $today = date('Y-m-d', strtotime('-1 day'));
 // 当天时间范围
 $todayStart = $today . ' 00:00:00';
-$todayEnd   = $today . ' 23:59:59';
-$venue_id = ($role_id != 0) ? $user['venue_id'] : null;
+$tomorrowStart = date('Y-m-d 00:00:00', strtotime('+1 day'));
+$venue_id = (int)($user['venue_id'] ?? 0);
+$platformTrafficIncome = null;
+try {
+    if (!incomeIsMcnAccount($user) && in_array((int)$role_id, [1, 2], true)) {
+        $scope = incomeRevenueScope($database, $user);
+        $platformTrafficIncome = number_format(
+            incomeDashboardTrafficEstimate($database, $todayStart, $tomorrowStart, $scope, $role_id),
+            2,
+            '.',
+            ''
+        );
+    } else {
+        // The venue dashboard reads its selected venue only.
+        incomeRevenueScope($database, $user, true);
+    }
+} catch (Throwable $e) {
+    $code = $e instanceof RuntimeException && (int)$e->getCode() === 403 ? 403 : 500;
+    $message = $code === 403 ? $e->getMessage() : '推广流量收益查询失败';
+    if ($code === 500) {
+        error_log('DailySummaryStatsv2 traffic scope error: ' . $e->getMessage());
+    }
+    echo json_encode(['code' => $code, 'msg' => $message, 'data' => []], JSON_UNESCAPED_UNICODE);
+    $database->close();
+    exit;
+}
+
+if ($venue_id <= 0) {
+    echo json_encode([
+        'code' => 0,
+        'msg' => '',
+        'data' => [
+            'traffic_only' => true,
+            'traffic_scope' => 'platform',
+            'trafficPromotionIncome' => $platformTrafficIncome,
+        ],
+    ], JSON_UNESCAPED_UNICODE);
+    $database->close();
+    exit;
+}
 $venue_name = null; // Default value
 $venue_invite_code = '';
 
@@ -72,18 +113,18 @@ if ($venue_id) {
 }
 
 // Order count query
-$orderCountSql = "SELECT COUNT(*) AS order_count FROM orders WHERE end_time >= ? AND end_time <= ?" .
+$orderCountSql = "SELECT COUNT(*) AS order_count FROM orders WHERE end_time >= ? AND end_time < ?" .
     ($venue_id ? " AND reservation_id = ?" : "");
 
-$orderParams = [$todayStart, $todayEnd];
+$orderParams = [$todayStart, $tomorrowStart];
 if ($venue_id) {
     $orderParams[] = $venue_id;
 }
 $orderCount = $database->query($orderCountSql, $orderParams)[0]['order_count'];
 // Reservation count query
-$reservationCountSql = "SELECT COUNT(*) AS reservation_count FROM Reservations WHERE reservation_time >= ? AND reservation_time <= ?" .
+$reservationCountSql = "SELECT COUNT(*) AS reservation_count FROM Reservations WHERE reservation_time >= ? AND reservation_time < ?" .
     ($venue_id ? " AND reservation_id = ?" : "");
-$reservationParams = [$todayStart, $todayEnd];
+$reservationParams = [$todayStart, $tomorrowStart];
 if ($venue_id) {
     $reservationParams[] = $venue_id;
 }
@@ -91,72 +132,36 @@ $reservationCount = $database->query($reservationCountSql, $reservationParams)[0
 
 
 
-// 设备/订单收益（排除能量，排除旧礼物订单，避免和 gift_orders 重复计算）
-$totalPaymentSql = "SELECT COALESCE(SUM(payment_amount), 0) AS total_payment
-                    FROM orders
-                    WHERE end_time >= ? AND end_time <= ?
-                      AND status = '已完成'
-                      AND pays_type != '能量'
-                      AND (note <> 'gift' OR note IS NULL)" .
-                    ($venue_id ? " AND reservation_id = ?" : "");
-
-$paymentParams = [$todayStart, $todayEnd];
-if ($venue_id) {
-    $paymentParams[] = $venue_id;
+// 首页和渠道明细按设备订单的同一口径计算预估收益。
+$channelRows = incomeDeviceChannelRows(
+    $database,
+    "WHERE o.end_time >= ? AND o.end_time < ?
+       AND o.status = '已完成'
+       AND o.pays_type != '能量'
+       AND (o.note <> 'gift' OR o.note IS NULL)
+       AND o.reservation_id = ?",
+    [$todayStart, $tomorrowStart, $venue_id]
+);
+if ($channelRows === false) {
+    echo json_encode(['code' => 500, 'msg' => '设备收益查询失败', 'data' => []], JSON_UNESCAPED_UNICODE);
+    $database->close();
+    exit;
 }
-
-$orderTotalPayment = $database->query($totalPaymentSql, $paymentParams)[0]['total_payment'] ?? '0.00';
-
-// 今日推广扣除动态预估：
-// 当前场地被消费的真实驾驶订单，如果消费用户来自其他场地邀请码，则当前场地收益需扣除 payment_amount * 10%。
-// 不依赖 orders.promotion_amount 是否已落表，避免今日首页收益滞后。
-$promotionDeductionSql = "SELECT COALESCE(SUM(ROUND(o.payment_amount * 0.10, 2)), 0) AS promotion_deduction
-                          FROM orders o
-                          INNER JOIN users u
-                                  ON u.uid = o.uid
-                          INNER JOIN venues promotion_venue
-                                  ON promotion_venue.invite_code = u.invitation_code
-                          WHERE o.end_time >= ? AND o.end_time <= ?
-                            AND o.status = '已完成'
-                            AND o.pays_type != '能量'
-                            AND (o.note <> 'gift' OR o.note IS NULL)
-                            AND u.invitation_code IS NOT NULL
-                            AND u.invitation_code <> ''
-                            AND u.invitation_code <> '0000'" .
-                         ($venue_id ? " AND o.reservation_id = ? AND promotion_venue.id <> ?" : " AND o.reservation_id IS NOT NULL AND o.reservation_id > 0 AND promotion_venue.id <> o.reservation_id");
-
-$promotionDeductionParams = [$todayStart, $todayEnd];
-if ($venue_id) {
-    $promotionDeductionParams[] = $venue_id;
-    $promotionDeductionParams[] = $venue_id;
-}
-
-$promotionDeductionResult = $database->query($promotionDeductionSql, $promotionDeductionParams);
-$promotionDeduction = (float)($promotionDeductionResult[0]['promotion_deduction'] ?? 0);
-
-
-// 国内设备扣除前收益：和驾驶订单收益一致，排除能量和礼物
-$devicePaymentBeforeDeductionRaw = (float)$orderTotalPayment;
-
-// role_id = 4 时，国内设备收益按 80% 返回
-if ((int)$role_id === 4) {
-    $devicePaymentBeforeDeductionRaw *= 0.8;
-}
-
-// promotion_amount 是驾驶订单产生的扣减，因此国内设备收益本身也要扣除
-$devicePaymentRaw = $devicePaymentBeforeDeductionRaw - $promotionDeduction;
+$deviceEstimates = incomeDashboardDeviceEstimates(incomeChannelSummary($channelRows), $role_id);
+$devicePaymentBeforeDeductionRaw = $deviceEstimates['device_before_deduction'];
+$promotionDeduction = $deviceEstimates['deduction'];
+$devicePaymentRaw = $deviceEstimates['device_income'];
 $devicePaymentBeforeDeduction = number_format($devicePaymentBeforeDeductionRaw, 2, '.', '');
 $devicePayment = number_format($devicePaymentRaw, 2, '.', '');
-
 
 // 礼物收益：从 gift_orders 按 send_time 当天统计
 $giftPaymentSql = "SELECT COALESCE(SUM(payment_amount), 0) AS venue_gift_total
                    FROM gift_orders
                    WHERE send_time >= ?
-                     AND send_time <= ?" .
+                     AND send_time < ?" .
                    ($venue_id ? " AND reservation_id = ?" : "");
 
-$giftPaymentParams = [$todayStart, $todayEnd];
+$giftPaymentParams = [$todayStart, $tomorrowStart];
 
 if ($venue_id) {
     $giftPaymentParams[] = $venue_id;
@@ -168,9 +173,7 @@ $venueGiftTotal = $database->query($giftPaymentSql, $giftPaymentParams)[0]['venu
 $giftPayment = number_format(((float)$venueGiftTotal / 10) * 0.6, 2, '.', '');
 
 
-// 扣除前收益 = 国内设备扣除前收益 + 礼物收益
-// 预估今日收益 = 国内设备扣除动态推广收益后 + 礼物收益
-// role_id=4 时，国内设备部分已先按 80% 计算
+// 预估今日收益包含两个设备渠道的预估收益与礼物收益。
 $totalPaymentBeforeDeductionRaw = $devicePaymentBeforeDeductionRaw + (float)$giftPayment;
 $totalPaymentBeforeDeduction = number_format($totalPaymentBeforeDeductionRaw, 2, '.', '');
 $totalPayment = number_format($devicePaymentRaw + (float)$giftPayment, 2, '.', '');
@@ -183,7 +186,7 @@ $promotionIncomeSql = "SELECT COALESCE(SUM(ROUND(o.payment_amount * 0.10, 2)), 0
                                ON u.uid = o.uid
                        INNER JOIN venues promotion_venue
                                ON promotion_venue.invite_code = u.invitation_code
-                       WHERE o.end_time >= ? AND o.end_time <= ?
+                       WHERE o.end_time >= ? AND o.end_time < ?
                          AND o.status = '已完成'
                          AND o.pays_type != '能量'
                          AND (o.note <> 'gift' OR o.note IS NULL)
@@ -195,7 +198,7 @@ $promotionIncomeSql = "SELECT COALESCE(SUM(ROUND(o.payment_amount * 0.10, 2)), 0
                          AND promotion_venue.id <> o.reservation_id" .
                       ($venue_id ? " AND promotion_venue.id = ?" : "");
 
-$promotionIncomeParams = [$todayStart, $todayEnd];
+$promotionIncomeParams = [$todayStart, $tomorrowStart];
 if ($venue_id) {
     $promotionIncomeParams[] = $venue_id;
 }
@@ -215,14 +218,14 @@ if ($venue_id) {
                             INNER JOIN venues v
                                     ON v.invite_code = u.invitation_code
                             WHERE u.created_at >= ?
-                              AND u.created_at <= ?
+                              AND u.created_at < ?
                               AND u.invitation_code IS NOT NULL
                               AND u.invitation_code <> ''
                               AND u.invitation_code <> '0000'
                               AND v.id = ?";
     $todayInviteUsersResult = $database->query(
         $todayInviteUsersSql,
-        [$todayStart, $todayEnd, $venue_id]
+        [$todayStart, $tomorrowStart, $venue_id]
     );
     $todayInviteUsers = (int)($todayInviteUsersResult[0]['invite_user_count'] ?? 0);
 
@@ -280,6 +283,9 @@ echo json_encode([
         'zeroInviteStreakCapped' => $zeroInviteStreakCapped,
         'devicePaymentBeforeDeduction' => $devicePaymentBeforeDeduction,
         'devicePayment' => $devicePayment,
+        'rcDeviceIncome' => number_format($deviceEstimates['rc_income'], 2, '.', ''),
+        'trafficPromotionIncome' => $platformTrafficIncome ?? number_format($deviceEstimates['traffic_income'], 2, '.', ''),
+        'traffic_scope' => $platformTrafficIncome !== null ? 'platform' : 'venue',
         'giftPayment' => $giftPayment,
         'reportCount' => $reportCountResult[0]['report_count']
     ]

@@ -10,6 +10,14 @@
   </div>
 
   <div class="layui-fluid">
+<a class="traffic-income-card" id="homeTrafficIncomeCard"
+   href="/res/incomedetailsv2.html?channel=promotion&amp;from=dashboard" hidden>
+  <span class="traffic-income-card__metric">
+    <span class="traffic-income-card__heading">今日推广流量收益 <span class="traffic-income-card__scope" id="homeTrafficIncomeScope"></span></span>
+    <strong class="traffic-income-card__value" id="homeTrafficIncomeValue">¥—</strong>
+  </span>
+  <span class="traffic-income-card__link">查看明细 <i class="layui-icon layui-icon-right" aria-hidden="true"></i></span>
+</a>
 <div class="platform-promotion-preview" id="platformPromotionPreview">
   <div class="promotion-metric primary">
     <div class="promotion-metric__label">今日推广收益预估</div>
@@ -138,6 +146,28 @@ body{
   margin: 0 auto;
   padding: 18px;
 }
+
+.traffic-income-card{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px 16px;
+  margin-bottom:15px;
+  padding:13px 16px;
+  color:var(--nd-text);
+  background:var(--nd-card);
+  border:1px solid var(--nd-border);
+  border-radius:var(--nd-radius);
+  box-shadow:var(--nd-shadow);
+}
+.traffic-income-card[hidden]{ display:none; }
+.traffic-income-card:hover,.traffic-income-card:focus-visible{ border-color:var(--nd-primary); color:var(--nd-text); }
+.traffic-income-card__metric{ display:grid; gap:6px; }
+.traffic-income-card__heading{ display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; font-size:13px; font-weight:700; }
+.traffic-income-card__scope{ padding:1px 6px; border-radius:4px; background:#f1f5f9; color:var(--nd-muted); font-size:11px; font-weight:500; }
+.traffic-income-card__value{ color:var(--nd-primary); font-size:24px; line-height:1.2; font-variant-numeric:tabular-nums; }
+.traffic-income-card__link,.traffic-income-card__link .layui-icon{ color:var(--nd-primary); font-size:12px; }
 
 .platform-promotion-preview{
   display:none;
@@ -868,6 +898,25 @@ $('#logs-container').html(logsHtml || '<div class="layui-text">暂无更新日�
         },
         error: function() {
           layer.msg('数据请求失败，请检查API和网络状态');
+        }
+      });
+
+      $.ajax({
+        url: './api/index/TodayTrafficPromotionIncome.php',
+        type: 'GET',
+        dataType: 'json',
+        cache: false,
+        success: function(res) {
+          if (!res || res.code !== 0 || !res.data || Number(res.data.role_id) === 4) return;
+
+          const scopeLabels = { platform: '全部场地', mcn: '关联场地', venue: '当前场地' };
+          const scopeLabel = scopeLabels[res.data.traffic_scope];
+          const amount = Number(res.data.trafficPromotionIncome);
+          if (!scopeLabel || res.data.trafficPromotionIncome == null || !Number.isFinite(amount)) return;
+
+          $('#homeTrafficIncomeScope').text(scopeLabel);
+          $('#homeTrafficIncomeValue').text('¥' + amount.toFixed(2));
+          $('#homeTrafficIncomeCard').prop('hidden', false);
         }
       });
 

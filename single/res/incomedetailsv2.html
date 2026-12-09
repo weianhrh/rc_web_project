@@ -266,7 +266,7 @@
         }
         * { letter-spacing: 0; }
         body { display:block; background:var(--page); color:var(--ink); padding:0; min-height:100vh; }
-        button,input { font:inherit; }
+        button,input,select { font:inherit; }
         .container { max-width:1180px; margin:0 auto; padding:18px 20px 40px; }
         .page-header { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:4px 0 18px; }
         .page-title { font-size:22px; line-height:1.25; font-weight:750; margin:0; }
@@ -292,11 +292,16 @@
         .quick-ranges { display:flex; gap:7px; margin-bottom:10px; flex-wrap:wrap; }
         .quick-btn { height:32px; padding:0 12px; color:#475467; background:#fff; border:1px solid #cfd6e1; border-radius:6px; cursor:pointer; }
         .quick-btn.active { color:var(--primary); border-color:#8bbcff; background:var(--primary-soft); }
-        .date-filter { margin:0; display:grid; grid-template-columns:minmax(190px,1fr) 20px minmax(190px,1fr) auto; align-items:end; gap:9px; }
+        .date-filter { margin:0; display:grid; grid-template-columns:minmax(165px,1fr) 20px minmax(165px,1fr) minmax(120px,.55fr) auto; align-items:end; gap:9px; }
+        .date-field { min-width:0; }
         .date-field label { display:block; color:var(--muted); font-size:12px; margin-bottom:5px; }
-        .date-filter input { width:100%; height:38px; border:1px solid #cfd6e1; border-radius:6px; padding:0 10px; background:#fff; color:var(--ink); }
+        .date-filter input,.date-filter select { width:100%; min-width:0; height:38px; border:1px solid #cfd6e1; border-radius:6px; padding:0 10px; background:#fff; color:var(--ink); }
         .date-filter .to { align-self:center; text-align:center; color:#98a2b3; margin-top:18px; }
         .date-filter .filter-btn { height:38px; border-radius:6px; padding:0 18px; background:var(--primary); }
+        .channel-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:12px; }
+        .channel-total { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; color:#475467; font-size:12px; }
+        .channel-total strong { color:var(--ink); font-size:14px; font-variant-numeric:tabular-nums; }
+        .channel-total-count { color:var(--muted); }
         .list-meta { display:flex; justify-content:space-between; align-items:center; padding:12px 16px 4px; color:var(--muted); font-size:12px; }
         #income-details { padding:8px 16px 2px; }
         .order-item { border:1px solid var(--line); border-radius:8px; padding:0; margin:0 0 10px; gap:0; overflow:hidden; box-shadow:none; }
@@ -312,6 +317,9 @@
         .label { color:#98a2b3; font-size:11px; font-weight:500; margin-bottom:3px; }
         .value { color:#344054; font-size:13px; font-weight:600; text-align:left; word-break:break-word; }
         .payment-amount { color:var(--success); font-size:14px; }.datetime { color:#475467; font-size:12px; }
+        .order-footer { display:flex; align-items:flex-end; justify-content:space-between; gap:6px 12px; flex-wrap:wrap; padding-right:0; }
+        .order-channel { display:inline-flex; align-items:center; gap:4px; margin-left:auto; padding:3px 7px; border:1px solid var(--line); border-radius:5px; color:#475467; background:#f5f7fa; font-size:11px; line-height:1.4; white-space:nowrap; }
+        .order-channel span { color:var(--muted); }
         .status-tag { display:inline-flex; align-items:center; min-height:24px; padding:2px 8px; border-radius:5px; color:var(--success); background:var(--success-soft); font-size:12px; }
         .pagination { margin:6px 16px 16px; padding-top:12px; border-top:1px solid var(--line); flex-direction:row; align-items:center; gap:8px; }
         .pagination button { height:34px; padding:0 13px; border-radius:6px; background:#fff; color:#344054; border:1px solid #cfd6e1; }
@@ -319,10 +327,10 @@
         .pagination .jump-label { color:var(--muted); font-size:12px; margin-left:auto; }
         .loading { margin:8px 16px 16px; border:1px dashed #cfd6e1; border-radius:7px; color:var(--muted); background:#fafbfc; font-size:13px; }
         @media(max-width:760px){
-            .container{padding:14px 12px 28px}.page-header{padding-bottom:14px}.summary-grid{grid-template-columns:1fr 1fr}.summary-item{min-height:94px;padding:14px}.summary-item:first-child{grid-column:1/-1}.summary-value{font-size:23px}.workspace-toolbar{align-items:flex-start;flex-direction:column}.range-text{display:none}.date-filter{grid-template-columns:1fr 18px 1fr}.date-filter .filter-btn{grid-column:1/-1}.order-body{grid-template-columns:1fr 1fr}.field.wide{grid-column:span 1}.pagination{flex-wrap:wrap}.pagination .jump-label{margin-left:0}
+            .container{padding:14px 12px 28px}.page-header{padding-bottom:14px}.summary-grid{grid-template-columns:1fr 1fr}.summary-item{min-height:94px;padding:14px}.summary-item:first-child{grid-column:1/-1}.summary-value{font-size:23px}.workspace-toolbar{align-items:flex-start;flex-direction:column}.range-text{display:none}.date-filter{grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr)}.date-filter .channel-field{grid-column:1/3}.order-body{grid-template-columns:1fr 1fr}.field.wide{grid-column:span 1}.pagination{flex-wrap:wrap}.pagination .jump-label{margin-left:0}
         }
         @media(max-width:480px){
-            .page-title{font-size:19px}.summary-grid{gap:8px}.summary-item{min-height:88px}.summary-icon{right:12px;top:12px}.date-filter{grid-template-columns:1fr}.date-filter .to{display:none}.order-head{padding:12px}.order-body{padding:3px 12px 8px}.field{padding-right:8px}.pagination span,.pagination input,.pagination button{width:auto}.pagination{justify-content:center}.pagination .jump-label,#jumpPage,.jump-btn{display:none}
+            .page-title{font-size:19px}.summary-grid{gap:8px}.summary-item{min-height:88px}.summary-icon{right:12px;top:12px}.date-filter{grid-template-columns:minmax(0,1fr)}.date-filter .to{display:none}.date-filter .channel-field{grid-column:auto}.order-head{padding:12px}.order-body{padding:3px 12px 8px}.field{padding-right:8px}.field.order-footer{padding-right:0}.pagination span,.pagination input,.pagination button{width:auto}.pagination{justify-content:center}.pagination .jump-label,#jumpPage,.jump-btn{display:none}
         }
     </style>
 </head>
@@ -332,9 +340,9 @@
         <header class="page-header">
             <div>
                 <h1 class="page-title">收益明细</h1>
-                <div class="page-subtitle">查看场地订单与收益构成</div>
+                <div class="page-subtitle" id="incomeScopeLabel">查看场地订单与收益构成</div>
             </div>
-            <button class="back-btn" type="button" onclick="history.back()" title="返回">
+            <button class="back-btn" type="button" onclick="goBack()" title="返回" aria-label="返回">
                 <i class="fas fa-arrow-left"></i>
             </button>
         </header>
@@ -368,11 +376,11 @@
 
             <div class="filter-panel">
                 <div class="quick-ranges">
-                    <button class="quick-btn active" type="button" onclick="setQuickRange('today', this)">今天</button>
-                    <button class="quick-btn" type="button" onclick="setQuickRange('yesterday', this)">昨天</button>
-                    <button class="quick-btn" type="button" onclick="setQuickRange('seven', this)">近7天</button>
+                    <button class="quick-btn active" type="button" data-period="today" onclick="setQuickRange('today')">今天</button>
+                    <button class="quick-btn" type="button" data-period="yesterday" onclick="setQuickRange('yesterday')">昨天</button>
+                    <button class="quick-btn" type="button" data-period="seven" onclick="setQuickRange('seven')">近7天</button>
                 </div>
-                <div class="date-filter">
+                <form class="date-filter" onsubmit="event.preventDefault(); filterByDate(true)">
                     <div class="date-field">
                         <label for="startDate">开始时间</label>
                         <input type="datetime-local" id="startDate" class="date-input">
@@ -382,7 +390,23 @@
                         <label for="endDate">结束时间</label>
                         <input type="datetime-local" id="endDate" class="date-input">
                     </div>
-                    <button class="filter-btn" type="button" onclick="filterByDate(true)"><i class="fas fa-filter"></i> 筛选</button>
+                    <div class="date-field channel-field">
+                        <label for="revenueChannel">收益渠道</label>
+                        <select id="revenueChannel" onchange="filterByDate()">
+                            <option value="all">全部渠道</option>
+                            <option value="rc">RC物联</option>
+                            <option value="promotion">推广收益</option>
+                        </select>
+                    </div>
+                    <button class="filter-btn" type="submit"><i class="fas fa-filter"></i> 筛选</button>
+                </form>
+                <div class="channel-summary" aria-label="所选时间各渠道收益">
+                    <div class="channel-total">
+                        <span>RC物联</span><strong id="rcChannelIncome">—</strong><span class="channel-total-count" id="rcChannelCount"></span>
+                    </div>
+                    <div class="channel-total">
+                        <span>推广收益</span><strong id="promotionChannelIncome">—</strong><span class="channel-total-count" id="promotionChannelCount"></span>
+                    </div>
                 </div>
             </div>
 
@@ -413,26 +437,35 @@
         let totalPages = 1;
         let currentOrderType = 'device'; // 默认设备订单
         let currentRoleId = 0;
-
-        document.addEventListener('DOMContentLoaded', function () {
-            const now = new Date();
-            const yyyy_mm_dd = getLocalYmd(now);
-
-            document.getElementById('startDate').value = `${yyyy_mm_dd}T00:00`;
-            document.getElementById('endDate').value = `${yyyy_mm_dd}T23:59`;
-
-            startDate = `${yyyy_mm_dd} 00:00:00`;
-            endDate = `${yyyy_mm_dd} 23:59:59`;
-
-            updateRangeText();
-            loadIncomeData(currentPage);
+        let currentChannel = 'all';
+        let currentScope = 'venue';
+        let activeIncomeRequest;
+        const pageParams = new URLSearchParams(window.location.search);
+        const isDashboardEntry = pageParams.get('from') === 'dashboard';
+        const businessDate = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
         });
 
-        function getLocalYmd(date) {
-            const y = date.getFullYear();
-            const m = String(date.getMonth() + 1).padStart(2, '0');
-            const d = String(date.getDate()).padStart(2, '0');
-            return `${y}-${m}-${d}`;
+        document.addEventListener('DOMContentLoaded', function () {
+            const channel = pageParams.get('channel');
+            if (channel === 'rc' || channel === 'promotion') {
+                document.getElementById('revenueChannel').value = channel;
+            }
+            setQuickRange(pageParams.get('period') === 'yesterday' ? 'yesterday' : 'today');
+        });
+
+        function goBack() {
+            if (isDashboardEntry && (history.length < 2 ||
+                !document.referrer || new URL(document.referrer).origin !== window.location.origin)) {
+                window.location.assign('/res/index.html');
+                return;
+            }
+            history.back();
+        }
+
+        function getBusinessYmd(date) {
+            const parts = Object.fromEntries(businessDate.formatToParts(date).map(part => [part.type, part.value]));
+            return `${parts.year}-${parts.month}-${parts.day}`;
         }
 
         function escapeHtml(value) {
@@ -447,9 +480,9 @@
             });
         }
 
-        function formatDateTimeLocal(value) {
+        function formatDateTimeLocal(value, seconds) {
             if (!value) return '';
-            return value.replace('T', ' ') + ':00';
+            return `${value.replace('T', ' ')}:${seconds}`;
         }
 
         function formatMoney(value) {
@@ -461,8 +494,8 @@
             const roleId = Number(currentRoleId);
             const paymentAmount = Number(order.payment_amount || 0);
 
-            // role_id=4：设备实付 × 80%；礼物金币 ÷ 10 × 60% × 80%。
-            if (roleId === 4) {
+            // 首页跳转的设备订单使用首页预估口径，其他主播明细保持原有到账计算。
+            if (roleId === 4 && !(isDashboardEntry && orderType === 'device')) {
                 const actualAmount = orderType === 'gift'
                     ? (paymentAmount / 10) * 0.6 * 0.8
                     : paymentAmount * 0.8;
@@ -482,9 +515,10 @@
             }
 
             const promotionAmount = Number(order.promotion_amount || 0);
-            const actualAmount = order.actual_arrival_amount == null
+            let actualAmount = order.actual_arrival_amount == null
                 ? paymentAmount - promotionAmount
                 : Number(order.actual_arrival_amount || 0);
+            if (roleId === 4) actualAmount = paymentAmount * 0.8 - promotionAmount;
 
             return `
                 <div class="field">
@@ -494,6 +528,11 @@
             `;
         }
 
+        function getOrderChannelHtml(order) {
+            const channelName = order.revenue_channel === 'promotion' ? '推广收益' : 'RC物联';
+            return `<div class="order-channel"><span>收益渠道</span>${channelName}</div>`;
+        }
+
         function switchOrderType(type) {
             currentOrderType = type === 'gift' ? 'gift' : 'device';
             currentPage = 1;
@@ -501,9 +540,16 @@
 
             document.getElementById('deviceTab').classList.toggle('active', currentOrderType === 'device');
             document.getElementById('giftTab').classList.toggle('active', currentOrderType === 'gift');
-            document.getElementById('listTypeLabel').textContent = currentOrderType === 'gift' ? '礼物订单明细' : '设备订单明细';
+            updateListTypeLabel();
+            updateChannelSummary();
 
             loadIncomeData(currentPage);
+        }
+
+        function updateListTypeLabel() {
+            let label = isDashboardEntry ? '已完成设备订单明细' : '设备订单明细';
+            if (currentOrderType === 'gift') label = '礼物订单明细';
+            document.getElementById('listTypeLabel').textContent = label;
         }
 
         function buildApiUrl(page) {
@@ -515,15 +561,23 @@
                 start_time: startDate,
                 end_time: endDate,
                 exclude_energy: 'on',
+                revenue_channel: currentChannel,
                 uid: ''
             });
 
-            return `https://open.rcwulian.cn/api/venue/GetDrivingOrdersv2.php?${params.toString()}`;
+            if (isDashboardEntry) {
+                params.set('scope', 'dashboard');
+                if (currentOrderType === 'device') params.set('status', '已完成');
+            }
+
+            return `/api/venue/GetDrivingOrdersv2.php?${params.toString()}`;
         }
 
         function loadIncomeData(page) {
             const url = buildApiUrl(page);
-            console.log('请求URL:', url);
+            if (activeIncomeRequest) activeIncomeRequest.abort();
+            const request = new AbortController();
+            activeIncomeRequest = request;
 
             const loading = document.getElementById('loading');
             const incomeDetails = document.getElementById('income-details');
@@ -532,12 +586,17 @@
             loading.style.display = 'block';
             incomeDetails.innerHTML = '';
 
-            fetch(url)
+            fetch(url, { signal: request.signal })
                 .then(response => response.json())
                 .then(data => {
+                    if (request.signal.aborted) return;
                     if (data.code === 0) {
                         currentRoleId = Number(data.role_id || 0);
+                        currentScope = data.traffic_scope || 'venue';
+                        const scopeLabels = { platform: '全部场地', mcn: '关联场地', venue: '当前场地' };
+                        document.getElementById('incomeScopeLabel').textContent = scopeLabels[currentScope] || '查看场地订单与收益构成';
                         updateTotalAmount(data);
+                        updateChannelSummary(data.channel_summary);
 
                         totalPages = Math.max(1, Math.ceil((Number(data.count) || 0) / limit));
                         updatePagination();
@@ -550,17 +609,40 @@
                             }
                             loading.style.display = 'none';
                         } else {
-                            loading.textContent = '没有更多数据了';
+                            loading.textContent = '暂无符合条件的订单';
                         }
                     } else {
+                        updateChannelSummary();
                         loading.textContent = data.msg || '加载失败，请重试';
                     }
                 })
                 .catch(error => {
+                    if (request.signal.aborted) return;
                     console.error('数据加载失败:', error);
+                    updateChannelSummary();
                     loading.textContent = '加载失败，请重试';
-                    setTimeout(() => loading.style.display = 'none', 2000);
                 });
+        }
+
+        function updateChannelSummary(summary) {
+            for (const channel of ['rc', 'promotion']) {
+                const item = summary?.[channel];
+                const income = document.getElementById(`${channel}ChannelIncome`);
+                const count = document.getElementById(`${channel}ChannelCount`);
+                if (!item) {
+                    income.textContent = '—';
+                    count.textContent = '';
+                    continue;
+                }
+
+                const totalAmount = Number(item.total_amount || 0);
+                let amount = item.actual_total_amount ?? totalAmount;
+                if (currentRoleId === 4 && !(isDashboardEntry && currentOrderType === 'device')) {
+                    amount = totalAmount * 0.8;
+                }
+                income.textContent = `¥${formatMoney(amount)}`;
+                count.textContent = `${Number(item.total_records || 0)} 笔`;
+            }
         }
 
         function updateTotalAmount(data) {
@@ -577,7 +659,7 @@
             document.getElementById('summaryGross').textContent = `¥${formatMoney(totalNum)}`;
             document.getElementById('summaryCount').innerHTML = `${count}<span class="summary-unit">笔</span>`;
             document.getElementById('listCount').textContent = `共 ${count} 笔`;
-            document.getElementById('listTypeLabel').textContent = currentOrderType === 'gift' ? '礼物订单明细' : '设备订单明细';
+            updateListTypeLabel();
 
             summaryActual.classList.remove('textual');
             if (currentOrderType === 'gift') {
@@ -590,7 +672,7 @@
                     summaryActual.textContent = '礼物订单';
                     summaryActual.classList.add('textual');
                 }
-            } else if (Number(currentRoleId) === 4) {
+            } else if (currentRoleId === 4 && !isDashboardEntry) {
                 grossLabel.textContent = '累计设备收入';
                 actualLabel.textContent = '实际到账';
                 summaryActual.textContent = `¥${formatMoney(totalNum * 0.8)}`;
@@ -637,24 +719,23 @@
             document.getElementById('rangeText').textContent = `${formatDisplay(startInput)} - ${formatDisplay(endInput)}`;
         }
 
-        function setQuickRange(type, button) {
+        function setQuickRange(type) {
             const now = new Date();
             const start = new Date(now);
             const end = new Date(now);
 
             if (type === 'yesterday') {
-                start.setDate(start.getDate() - 1);
-                end.setDate(end.getDate() - 1);
+                start.setUTCDate(start.getUTCDate() - 1);
+                end.setUTCDate(end.getUTCDate() - 1);
             } else if (type === 'seven') {
-                start.setDate(start.getDate() - 6);
+                start.setUTCDate(start.getUTCDate() - 6);
             }
 
-            const startYmd = getLocalYmd(start);
-            const endYmd = getLocalYmd(end);
+            const startYmd = getBusinessYmd(start);
+            const endYmd = getBusinessYmd(end);
             document.getElementById('startDate').value = `${startYmd}T00:00`;
             document.getElementById('endDate').value = `${endYmd}T23:59`;
-            document.querySelectorAll('.quick-btn').forEach(item => item.classList.remove('active'));
-            if (button) button.classList.add('active');
+            document.querySelectorAll('.quick-btn').forEach(item => item.classList.toggle('active', item.dataset.period === type));
             filterByDate(false);
         }
 
@@ -663,13 +744,17 @@
             const endInput = document.getElementById('endDate').value;
 
             if (startInput && endInput && startInput > endInput) {
+                document.getElementById('revenueChannel').value = currentChannel;
                 alert('开始日期不能大于结束日期');
                 return;
             }
 
-            startDate = formatDateTimeLocal(startInput);
-            endDate = formatDateTimeLocal(endInput);
+            startDate = formatDateTimeLocal(startInput, '00');
+            endDate = formatDateTimeLocal(endInput, '59');
+            currentChannel = document.getElementById('revenueChannel').value;
             updateRangeText();
+            updateListTypeLabel();
+            updateChannelSummary();
 
             if (isManual) {
                 document.querySelectorAll('.quick-btn').forEach(item => item.classList.remove('active'));
@@ -677,6 +762,12 @@
 
             currentPage = 1;
             loadIncomeData(currentPage);
+        }
+
+        function getOrderVenueText(order) {
+            if (currentScope === 'venue' || !(Number(order.reservation_id) > 0)) return '';
+            const venue = order.venue_name || `场地 ${order.reservation_id}`;
+            return ` · ${escapeHtml(venue)}`;
         }
 
         function displayDeviceDetails(orders) {
@@ -698,7 +789,7 @@
                     <div class="order-head">
                         <div>
                             <div class="order-title">${escapeHtml(order.order_id)}</div>
-                            <div class="order-user">用户 ${escapeHtml(order.uid)} · ${escapeHtml(order.nickname || '未设置昵称')}</div>
+                            <div class="order-user">用户 ${escapeHtml(order.uid)} · ${escapeHtml(order.nickname || '未设置昵称')}${getOrderVenueText(order)}</div>
                         </div>
                         <div class="order-amount">¥${formatMoney(order.payment_amount)}<small>${escapeHtml(order.pays_type || '支付金额')}</small></div>
                     </div>
@@ -712,9 +803,12 @@
                             <div class="value">${minutes} 分 ${seconds} 秒</div>
                         </div>
                         ${getActualArrivalHtml(order, 'device')}
-                        <div class="field full">
-                            <div class="label">驾驶时间</div>
-                            <div class="value datetime">${escapeHtml(order.start_time)} - ${escapeHtml(order.end_time)}</div>
+                        <div class="field full order-footer">
+                            <div>
+                                <div class="label">驾驶时间</div>
+                                <div class="value datetime">${escapeHtml(order.start_time)} - ${escapeHtml(order.end_time)}</div>
+                            </div>
+                            ${getOrderChannelHtml(order)}
                         </div>
                     </div>
                 `;
@@ -734,7 +828,7 @@
                     <div class="order-head">
                         <div>
                             <div class="order-title">礼物订单 #${escapeHtml(order.id)}</div>
-                            <div class="order-user">用户 ${escapeHtml(order.uid)} · ${escapeHtml(order.nickname || '未设置昵称')}</div>
+                            <div class="order-user">用户 ${escapeHtml(order.uid)} · ${escapeHtml(order.nickname || '未设置昵称')}${getOrderVenueText(order)}</div>
                         </div>
                         <div class="order-amount">${formatMoney(order.payment_amount)}<small>${escapeHtml(order.pays_type || '金币')}</small></div>
                     </div>
@@ -748,9 +842,12 @@
                             <div class="value"><span class="status-tag">${escapeHtml(order.status || '已完成')}</span></div>
                         </div>
                         ${getActualArrivalHtml(order, 'gift')}
-                        <div class="field full">
-                            <div class="label">送礼时间</div>
-                            <div class="value datetime">${escapeHtml(order.send_time)}</div>
+                        <div class="field full order-footer">
+                            <div>
+                                <div class="label">送礼时间</div>
+                                <div class="value datetime">${escapeHtml(order.send_time)}</div>
+                            </div>
+                            ${getOrderChannelHtml(order)}
                         </div>
                     </div>
                 `;

@@ -2041,6 +2041,15 @@ if (ROLE_ID === 1 || ROLE_ID === 2) {
   })
   .then(r => r.json())
   .then(res => {
+    if (res.code === 409) {
+      alert(res.msg || '场地名称已存在，请重新修改后提交');
+      const nameInput = document.getElementById('venue-name-input');
+      nameInput.focus();
+      nameInput.select();
+      return;
+    }
+
+    IS_EDITING = false;
     if (res.code === 0 || res.code === 1008) {
       alert(res.msg || '保存成功');
       setTimeout(() => location.reload(), 50); // ✅ 稳一点
@@ -2057,8 +2066,11 @@ if (ROLE_ID === 1 || ROLE_ID === 2) {
     alert(res.msg || '保存失败');
     loadVenueData();
   })
-  .catch(e => { console.error(e); alert('保存失败，请稍后重试'); })
-  .finally(() => { IS_EDITING = false; });
+  .catch(e => {
+    IS_EDITING = false;
+    console.error(e);
+    alert('保存失败，请稍后重试');
+  });
 }
 
 

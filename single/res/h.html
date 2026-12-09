@@ -146,6 +146,25 @@
             gap: 6px;
         }
 
+        .driving-pagination {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 8px;
+            color: #475569;
+            font-size: 12px;
+        }
+
+        .driving-pagination[hidden] {
+            display: none;
+        }
+
+        .driving-pagination button:disabled {
+            opacity: .55;
+            cursor: not-allowed;
+        }
+
         .order-item {
             border-radius: 16px;
             margin-bottom: 14px;
@@ -163,6 +182,19 @@
             font-size: 13px;
             color: var(--primary);
             word-break: break-all;
+        }
+
+        .order-source {
+            display: inline-block;
+            margin-left: 6px;
+            padding: 2px 6px;
+            border: 1px solid #e2e8f0;
+            border-radius: 5px;
+            background: #f5f7fa;
+            color: #475569;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-align: middle;
         }
 
         .status {
@@ -314,15 +346,23 @@
         </div>
 
         <div id="order-list"></div>
+        <nav class="driving-pagination" id="driving-pagination" aria-label="驾驶订单分页" hidden>
+            <button type="button" class="refresh-btn" id="driving-previous" onclick="changeDrivingPage(-1)">上一页</button>
+            <span id="driving-page-text" aria-live="polite"></span>
+            <button type="button" class="refresh-btn" id="driving-next" onclick="changeDrivingPage(1)">下一页</button>
+        </nav>
     </div>
 
 </div>
 
 <script>
     const API_BASE = 'https://open.rcwulian.cn';
+    const DRIVING_PAGE_SIZE = 100;
 
     // 默认进预约管理
     let currentType = 'reservation';
+    let drivingPage = 1;
+    let listRequestId = 0;
 
     const pageConfig = {
         reservation: {
@@ -335,8 +375,7 @@
         driving: {
             title: '订单管理',
             desc: '当前展示：正在驾驶的订单',
-            subtitle: '查看正在驾驶订单，并可手动结束异常订单',
-            status: '正在驾驶',
+            subtitle: '查看正在驾驶订单，RC 订单可手动结束',
             emptyText: '暂无正在驾驶订单'
         }
     };
@@ -358,15 +397,36 @@
     function loadData(type) {
         const cfg = pageConfig[type];
         const orderListContainer = document.getElementById('order-list');
+        const requestId = ++listRequestId;
+        const pagination = document.getElementById('driving-pagination');
 
         orderListContainer.innerHTML = '<div class="loading">正在加载...</div>';
+        pagination.hidden = true;
 
-        const url = `${API_BASE}/api/venue/getReservationsList.php?page=1&limit=20&order_number=&reservation_date=&reservation_location=&status=${encodeURIComponent(cfg.status)}`;
+        const url = type === 'driving'
+            ? `${API_BASE}/api/venue/GetActiveDrivingOrders.php?page=${drivingPage}&limit=${DRIVING_PAGE_SIZE}`
+            : `${API_BASE}/api/venue/getReservationsList.php?page=1&limit=20&order_number=&reservation_date=&reservation_location=&status=${encodeURIComponent(cfg.status)}`;
 
         fetch(url)
             .then(response => response.json())
             .then(data => {
+                if (requestId !== listRequestId) return;
                 orderListContainer.innerHTML = '';
+
+                if (type === 'driving' && data.code !== 0) {
+                    orderListContainer.innerHTML = `<div class="empty">${escapeHtml(data.msg || '数据加载失败，请稍后重试')}</div>`;
+                    return;
+                }
+
+                if (type === 'driving') {
+                    const pageCount = Math.max(1, Math.ceil((Number(data.count) || 0) / DRIVING_PAGE_SIZE));
+                    drivingPage = Math.min(pageCount, Math.max(1, Number(data.page) || drivingPage));
+
+                    pagination.hidden = pageCount === 1;
+                    document.getElementById('driving-page-text').textContent = `第 ${drivingPage} 页 / 共 ${pageCount} 页`;
+                    document.getElementById('driving-previous').disabled = drivingPage === 1;
+                    document.getElementById('driving-next').disabled = drivingPage === pageCount;
+                }
 
                 if (data.code === 0 && Array.isArray(data.data) && data.data.length > 0) {
                     data.data.forEach(order => {
@@ -377,22 +437,32 @@
                 }
             })
             .catch(error => {
+                if (requestId !== listRequestId) return;
                 console.error('数据加载失败:', error);
                 orderListContainer.innerHTML = '<div class="empty">数据加载失败，请稍后重试</div>';
             });
+    }
+
+    function changeDrivingPage(offset) {
+        drivingPage += offset;
+        loadData('driving');
     }
 
     function renderOrderItem(order, type) {
         const orderNumber = escapeHtml(order.order_number || '');
         const status = escapeHtml(getStatusText(order.order_status));
         const statusClass = getStatusClass(order.order_status);
+        const isExternal = type === 'driving' && order.can_complete === false;
+        const sourceLabel = isExternal && order.order_source_label
+            ? `<span class="order-source">来源 ${escapeHtml(order.order_source_label)}</span>`
+            : '';
+        const userDetails = getOrderUserDetails(order, isExternal);
 
         let rows = '';
 
         if (type === 'reservation') {
             rows = `
-                <div class="label">用户昵称</div>
-                <div class="value">${escapeHtml(order.nickname || '-')} (ID: ${escapeHtml(order.user_id || '-')})</div>
+                ${userDetails}
 
                 <div class="label">预约时长</div>
                 <div class="value">${escapeHtml(order.driving_duration || '0')}分钟</div>
@@ -411,12 +481,22 @@
                 </button>
             `;
         } else {
+            const duration = isExternal && order.driving_duration == null
+                ? '-'
+                : `${escapeHtml(order.driving_duration || '0')}分钟`;
+            const completeAction = isExternal ? '' : `
+                <button class="op-btn complete-btn"
+                        data-order="${orderNumber}"
+                        ${order.order_status !== "正在驾驶" ? "disabled" : ""}
+                        onclick="completeOrder(this.dataset.order, this)">
+                    结束订单
+                </button>
+            `;
             rows = `
-                <div class="label">用户昵称</div>
-                <div class="value">${escapeHtml(order.nickname || '-')} (ID: ${escapeHtml(order.user_id || '-')})</div>
+                ${userDetails}
 
                 <div class="label">可驾驶时长</div>
-                <div class="value">${escapeHtml(order.driving_duration || '0')}分钟</div>
+                <div class="value">${duration}</div>
 
                 <div class="label">驾驶开始时间</div>
                 <div class="value">${escapeHtml(order.driving_start_time || '-')}</div>
@@ -427,21 +507,30 @@
                 <div class="label">驾驶车辆</div>
                 <div class="value">${escapeHtml(order.vehicle_name || '-')}</div>
 
-                <button class="op-btn complete-btn"
-                        data-order="${orderNumber}"
-                        ${order.order_status !== "正在驾驶" ? "disabled" : ""}
-                        onclick="completeOrder(this.dataset.order, this)">
-                    结束订单
-                </button>
+                ${completeAction}
             `;
         }
 
         return `
             <div class="order-item">
-                <div class="order-id">订单编号：${orderNumber}</div>
+                <div class="order-id">订单编号：${orderNumber}${sourceLabel}</div>
                 <div class="status ${statusClass}">${status}</div>
                 ${rows}
             </div>
+        `;
+    }
+
+    function getOrderUserDetails(order, isExternal) {
+        if (isExternal) {
+            if (order.user_id == null || order.user_id === '') return '';
+            return `
+                <div class="label">平台用户 ID</div>
+                <div class="value">${escapeHtml(order.user_id)}</div>
+            `;
+        }
+        return `
+            <div class="label">用户昵称</div>
+            <div class="value">${escapeHtml(order.nickname || '-')} (ID: ${escapeHtml(order.user_id || '-')})</div>
         `;
     }
 

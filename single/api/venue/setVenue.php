@@ -206,7 +206,37 @@ if (array_key_exists('venue_name', $data)) {
             $is_sensitive = false;
 
         } else {
-            // C) 普通用户：保持原逻辑（敏感词 + 审核池）
+            // 按字节比较完整名称，保留标点、全半角和大小写差异。
+            try {
+                $duplicate = $database->query(
+                    "SELECT id FROM venues
+                     WHERE id <> ? AND CAST(venue_name AS BINARY) = CAST(? AS BINARY)
+                     LIMIT 1",
+                    [$venue_id, $new_venue_name]
+                );
+            } catch (Throwable $e) {
+                error_log('Venue name validation failed: ' . $e->getMessage());
+                $duplicate = false;
+            }
+            if ($duplicate === false) {
+                echo json_encode([
+                    'code' => 1,
+                    'msg'  => '场地名称校验失败，请稍后重试',
+                    'data' => []
+                ], JSON_UNESCAPED_UNICODE);
+                $database->close();
+                exit;
+            }
+            if ($duplicate) {
+                echo json_encode([
+                    'code' => 409,
+                    'msg'  => '场地名称已存在，请重新修改后提交',
+                    'data' => []
+                ], JSON_UNESCAPED_UNICODE);
+                $database->close();
+                exit;
+            }
+
             $check = containsSensitiveWords($new_venue_name, $words);
             $is_sensitive = !$check['pass'];
             

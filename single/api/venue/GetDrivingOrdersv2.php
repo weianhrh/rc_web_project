@@ -1,11 +1,13 @@
 <?php
-require_once '../Database.php'; // 确保路径正确
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/IncomeRevenueChannels.php';
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: private, no-store');
 
-function logMessage($message) {
-    $logFile = __DIR__ . '/order_test.log';
-    $timestamp = date('Y-m-d H:i:s');
-    file_put_contents($logFile, "[$timestamp] $message\n", FILE_APPEND);
+function replyIncomeError($database, $code, $message) {
+    echo json_encode(['code' => $code, 'msg' => $message, 'data' => []], JSON_UNESCAPED_UNICODE);
+    $database->close();
+    exit;
 }
 
 $database = new Database();
@@ -50,8 +52,20 @@ $end_time       = trim($_GET['end_time'] ?? ($_GET['end_date'] ?? ''));
 $status         = trim($_GET['status'] ?? '');
 $exclude_energy = $_GET['exclude_energy'] ?? 'off';
 
-$isAdmin = in_array($role_id, [1, 2], true);
-$userVenueId = (int)($user['venue_id'] ?? 0);
+$revenueChannel = $_GET['revenue_channel'] ?? 'all';
+if (!in_array($revenueChannel, ['all', 'rc', 'promotion'], true)) {
+    replyIncomeError($database, 400, '收益渠道无效');
+}
+
+$dashboardScope = ($_GET['scope'] ?? '') === 'dashboard';
+try {
+    $revenueScope = incomeRevenueScope($database, $user);
+} catch (RuntimeException $e) {
+    $code = (int)$e->getCode() === 403 ? 403 : 500;
+    replyIncomeError($database, $code, $code === 403 ? $e->getMessage() : '收益查询失败');
+}
+$venueIds = $revenueScope['venue_ids'];
+$venuePlaceholders = implode(',', array_fill(0, count($venueIds), '?'));
 
 /**
  * 针对指定后台账号隐藏 2026 年 7 月之前的收入明细
@@ -118,6 +132,8 @@ if ($isIncomeLimitedUser) {
             'data'  => [],
             'total_income' => 0.00,
             'total_payment_amount' => 0.00,
+            'channel_summary' => incomeChannelSummary(),
+            'traffic_scope' => $revenueScope['kind'],
             'income_visible_from' => $incomeVisibleFrom
         ], JSON_UNESCAPED_UNICODE);
 
@@ -128,6 +144,20 @@ if ($isIncomeLimitedUser) {
     // 没传开始时间，或者开始时间早于 2026-07-01，都强制从 2026-07-01 开始查
     if ($start_time === '' || isBeforeIncomeVisibleFrom($start_time, $incomeVisibleFrom)) {
         $start_time = $incomeVisibleFrom;
+    }
+}
+
+$endComparison = '<=';
+if ($dashboardScope && $end_time !== '') {
+    $dateTime = DateTimeImmutable::createFromFormat(
+        '!Y-m-d H:i:s',
+        $end_time,
+        new DateTimeZone('Asia/Shanghai')
+    );
+    if ($dateTime !== false && $dateTime->format('Y-m-d H:i:s') === $end_time) {
+        // 在首页跳转范围内，包含最后一秒内的全部订单。
+        $end_time = $dateTime->modify('+1 second')->format('Y-m-d H:i:s');
+        $endComparison = '<';
     }
 }
 
@@ -150,7 +180,7 @@ if ($order_type === 'gift') {
     }
 
     if ($end_time !== '') {
-        $whereSql .= " AND g.send_time <= ?";
+        $whereSql .= " AND g.send_time $endComparison ?";
         $params[] = $end_time;
     }
 
@@ -163,16 +193,16 @@ if ($order_type === 'gift') {
         $whereSql .= " AND g.pays_type != '能量'";
     }
 
-    // 非管理员只能看自己场地
-    if (!$isAdmin) {
-        $whereSql .= " AND g.reservation_id = ?";
-        $params[] = $userVenueId;
+    if ($venueIds) {
+        $whereSql .= " AND g.reservation_id IN ($venuePlaceholders)";
+        $params = array_merge($params, $venueIds);
     }
 
     $sql = "SELECT
                 g.id,
                 g.id AS order_id,
                 g.reservation_id,
+                COALESCE(order_venue.venue_name, '') AS venue_name,
                 g.gift_id,
                 g.uid,
                 COALESCE(u.nickname, '') AS nickname,
@@ -182,9 +212,11 @@ if ($order_type === 'gift') {
                 g.send_time,
                 g.pays_type,
                 g.note,
+                'rc' AS revenue_channel,
                 'gift' AS order_type
             FROM gift_orders g
             LEFT JOIN users u ON g.uid = u.uid
+            LEFT JOIN venues order_venue ON order_venue.id = g.reservation_id
             $whereSql
             ORDER BY g.send_time DESC
             LIMIT ?, ?";
@@ -193,38 +225,42 @@ if ($order_type === 'gift') {
     $paramsForData[] = (int)$offset;
     $paramsForData[] = (int)$limit;
 
-    $data = $database->query($sql, $paramsForData);
-
-    $countSql = "SELECT COUNT(*) AS count FROM gift_orders g $whereSql";
-    $countResult = $database->query($countSql, $params);
-    $totalCount = is_array($countResult) && isset($countResult[0]['count']) ? (int)$countResult[0]['count'] : 0;
+    $data = $revenueChannel === 'promotion' ? [] : $database->query($sql, $paramsForData);
 
     // 礼物收益口径：sum(payment_amount) / 10 * 60%
-    $sumSql = "SELECT
-                    ROUND((COALESCE(SUM(g.payment_amount), 0) / 10) * 0.6, 2) AS total_income,
-                    COALESCE(SUM(g.payment_amount), 0) AS total_payment_amount
+    $sumSql = "SELECT COUNT(*) AS total_records,
+                      ROUND((COALESCE(SUM(g.payment_amount), 0) / 10) * 0.6, 2) AS total_income,
+                      COALESCE(SUM(g.payment_amount), 0) AS total_payment_amount
                FROM gift_orders g
                $whereSql";
-    logMessage('[gift] ' . $sumSql . ' | params=' . json_encode($params, JSON_UNESCAPED_UNICODE));
-
     $sumResult = $database->query($sumSql, $params);
-    $totalIncome = 0.00;
-    $totalPaymentAmount = 0.00;
-
-    if (is_array($sumResult) && isset($sumResult[0])) {
-        $totalIncome = round((float)($sumResult[0]['total_income'] ?? 0), 2);
-        $totalPaymentAmount = round((float)($sumResult[0]['total_payment_amount'] ?? 0), 2);
+    if ($data === false || $sumResult === false) {
+        replyIncomeError($database, 500, '礼物收益查询失败');
     }
+
+    $giftTotal = $sumResult[0];
+    $channels = incomeChannelSummary([[
+        'revenue_channel' => 'rc',
+        'total_records' => $giftTotal['total_records'],
+        'total_amount' => $giftTotal['total_income'],
+        'deduction_amount' => 0,
+    ]]);
+    $selectedTotals = $channels[$revenueChannel === 'promotion' ? 'promotion' : 'rc'];
+    $totalPaymentAmount = $revenueChannel === 'promotion'
+        ? 0.0
+        : round((float)$giftTotal['total_payment_amount'], 2);
 
     echo json_encode([
         'code' => 0,
         'msg'  => '',
         'order_type' => 'gift',
         'role_id' => $role_id,
-        'count' => $totalCount,
-        'data'  => $data ?: [],
-        'total_income' => $totalIncome,
+        'count' => $selectedTotals['total_records'],
+        'data'  => $data,
+        'total_income' => $selectedTotals['total_amount'],
         'total_payment_amount' => $totalPaymentAmount,
+        'channel_summary' => $channels,
+        'traffic_scope' => $revenueScope['kind'],
         'income_visible_from' => $isIncomeLimitedUser ? $incomeVisibleFrom : ''
     ], JSON_UNESCAPED_UNICODE);
 
@@ -233,7 +269,7 @@ if ($order_type === 'gift') {
 }
 
 // =========================
-// 设备订单：orders，保持原来的展示逻辑
+// 设备订单：orders
 // =========================
 $whereSql = " WHERE 1=1";
 $params = [];
@@ -263,7 +299,7 @@ if ($start_time !== '') {
 }
 
 if ($end_time !== '') {
-    $whereSql .= " AND o.end_time <= ?";
+    $whereSql .= " AND o.end_time $endComparison ?";
     $params[] = $end_time;
 }
 
@@ -281,113 +317,66 @@ if ($exclude_energy === 'on') {
 // 分成设备订单/礼物订单后，设备订单不再展示 orders 里历史 note=gift 的记录，避免和 gift_orders 重复
 $whereSql .= " AND (o.note <> 'gift' OR o.note IS NULL)";
 
-// 非管理员只能看自己场地
-if (!$isAdmin) {
-    $whereSql .= " AND o.reservation_id = ?";
-    $params[] = $userVenueId;
+if ($venueIds) {
+    $whereSql .= " AND o.reservation_id IN ($venuePlaceholders)";
+    $params = array_merge($params, $venueIds);
+} elseif ($dashboardScope) {
+    $whereSql .= ' AND o.reservation_id > 0';
 }
+
+$channelSql = incomeDeviceChannelSql();
+$deductionSql = incomeDeviceDeductionSql();
+$joins = incomeDeviceOrderJoins();
+$listWhereSql = $whereSql;
+$paramsForData = $params;
+if ($revenueChannel !== 'all') {
+    $listWhereSql .= " AND ($channelSql) = ?";
+    $paramsForData[] = $revenueChannel;
+}
+$paramsForData[] = $offset;
+$paramsForData[] = $limit;
 
 $sql = "SELECT
             o.*,
             COALESCE(u.nickname, '') AS nickname,
+            COALESCE(order_venue.venue_name, '') AS venue_name,
             o.payment_amount AS venue_income,
-            CASE
-                WHEN COALESCE(invite_venue.id, invite_venue_fallback.id, 0) > 0
-                 AND COALESCE(invite_venue.id, invite_venue_fallback.id, 0) <> o.reservation_id
-                THEN ROUND(COALESCE(o.payment_amount, 0) * 0.10, 2)
-                ELSE 0
-            END AS promotion_amount,
-            ROUND(
-                COALESCE(o.payment_amount, 0) -
-                CASE
-                    WHEN COALESCE(invite_venue.id, invite_venue_fallback.id, 0) > 0
-                     AND COALESCE(invite_venue.id, invite_venue_fallback.id, 0) <> o.reservation_id
-                    THEN ROUND(COALESCE(o.payment_amount, 0) * 0.10, 2)
-                    ELSE 0
-                END,
-                2
-            ) AS actual_arrival_amount,
+            $deductionSql AS promotion_amount,
+            ROUND(COALESCE(o.payment_amount, 0) - ($deductionSql), 2) AS actual_arrival_amount,
+            $channelSql AS revenue_channel,
             'device' AS order_type
         FROM orders o
-        LEFT JOIN users u ON o.uid = u.uid
-        LEFT JOIN venue_invite_codes vic
-               ON vic.invite_code = u.invitation_code
-              AND vic.is_enabled = 1
-        LEFT JOIN venues invite_venue
-               ON invite_venue.id = vic.venue_id
-        LEFT JOIN venues invite_venue_fallback
-               ON invite_venue_fallback.invite_code = u.invitation_code
-        $whereSql
-        ORDER BY o.start_time DESC
+        $joins
+        LEFT JOIN venues order_venue ON order_venue.id = o.reservation_id
+        $listWhereSql
+        ORDER BY o.start_time DESC, o.order_id DESC
         LIMIT ?, ?";
-
-$paramsForData = $params;
-$paramsForData[] = (int)$offset;
-$paramsForData[] = (int)$limit;
-
 $data = $database->query($sql, $paramsForData);
-
-$countSql = "SELECT COUNT(*) AS count FROM orders o $whereSql";
-$countResult = $database->query($countSql, $params);
-$totalCount = is_array($countResult) && isset($countResult[0]['count']) ? (int)$countResult[0]['count'] : 0;
-
-$sumSql = "SELECT
-                ROUND(COALESCE(SUM(o.payment_amount), 0), 2) AS total_income,
-                ROUND(COALESCE(SUM(
-                    CASE
-                        WHEN COALESCE(invite_venue.id, invite_venue_fallback.id, 0) > 0
-                         AND COALESCE(invite_venue.id, invite_venue_fallback.id, 0) <> o.reservation_id
-                        THEN ROUND(COALESCE(o.payment_amount, 0) * 0.10, 2)
-                        ELSE 0
-                    END
-                ), 0), 2) AS total_promotion_amount,
-                ROUND(
-                    COALESCE(SUM(o.payment_amount), 0)
-                    - COALESCE(SUM(
-                        CASE
-                            WHEN COALESCE(invite_venue.id, invite_venue_fallback.id, 0) > 0
-                             AND COALESCE(invite_venue.id, invite_venue_fallback.id, 0) <> o.reservation_id
-                            THEN ROUND(COALESCE(o.payment_amount, 0) * 0.10, 2)
-                            ELSE 0
-                        END
-                    ), 0),
-                    2
-                ) AS total_actual_income
-           FROM orders o
-           LEFT JOIN users u ON o.uid = u.uid
-           LEFT JOIN venue_invite_codes vic
-                  ON vic.invite_code = u.invitation_code
-                 AND vic.is_enabled = 1
-           LEFT JOIN venues invite_venue
-                  ON invite_venue.id = vic.venue_id
-           LEFT JOIN venues invite_venue_fallback
-                  ON invite_venue_fallback.invite_code = u.invitation_code
-           $whereSql";
-logMessage('[device] ' . $sumSql . ' | params=' . json_encode($params, JSON_UNESCAPED_UNICODE));
-
-$sumResult = $database->query($sumSql, $params);
-$totalIncome = 0.00;
-$totalPromotionAmount = 0.00;
-$totalActualIncome = 0.00;
-
-if (is_array($sumResult) && isset($sumResult[0])) {
-    $totalIncome = round((float)($sumResult[0]['total_income'] ?? 0), 2);
-    $totalPromotionAmount = round((float)($sumResult[0]['total_promotion_amount'] ?? 0), 2);
-    $totalActualIncome = round((float)($sumResult[0]['total_actual_income'] ?? 0), 2);
+$channelRows = incomeDeviceChannelRows($database, $whereSql, $params);
+if ($data === false || $channelRows === false) {
+    replyIncomeError($database, 500, '设备收益查询失败');
 }
 
+$channels = incomeChannelSummary($channelRows);
+if ($dashboardScope && $role_id === 4) {
+    $estimates = incomeDashboardDeviceEstimates($channels, $role_id);
+    $channels['rc']['actual_total_amount'] = $estimates['rc_income'];
+    $channels['promotion']['actual_total_amount'] = $estimates['traffic_income'];
+}
+$selectedChannels = $revenueChannel === 'all' ? $channels : [$channels[$revenueChannel]];
 echo json_encode([
     'code' => 0,
     'msg'  => '',
     'order_type' => 'device',
     'role_id' => $role_id,
-    'count' => $totalCount,
-    'data'  => $data ?: [],
-    'total_income' => $totalIncome,
-    'total_promotion_amount' => $totalPromotionAmount,
-    'total_actual_income' => $totalActualIncome,
+    'count' => array_sum(array_column($selectedChannels, 'total_records')),
+    'data'  => $data,
+    'total_income' => round(array_sum(array_column($selectedChannels, 'total_amount')), 2),
+    'total_promotion_amount' => round(array_sum(array_column($selectedChannels, 'deduction_amount')), 2),
+    'total_actual_income' => round(array_sum(array_column($selectedChannels, 'actual_total_amount')), 2),
+    'channel_summary' => $channels,
+    'traffic_scope' => $revenueScope['kind'],
     'income_visible_from' => $isIncomeLimitedUser ? $incomeVisibleFrom : ''
 ], JSON_UNESCAPED_UNICODE);
 
 $database->close();
-?>

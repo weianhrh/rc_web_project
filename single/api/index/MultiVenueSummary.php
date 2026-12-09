@@ -1,5 +1,6 @@
 <?php
-require_once '../Database.php';
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/../venue/IncomeRevenueChannels.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
@@ -31,16 +32,7 @@ try {
         respond(1003, '仅MCN账号可以查看全部场地汇总');
     }
 
-    $authorizedVenues = $database->query(
-        "SELECT v.id, v.venue_name, v.invite_code
-         FROM mcn_venues mv
-         INNER JOIN venues v ON v.id = mv.venue_id
-         INNER JOIN mcn_organizations mo ON mo.id = mv.mcn_id AND mo.status = 1
-         WHERE mv.mcn_id = ? AND mv.status = 1
-         ORDER BY mv.is_default DESC, v.id ASC",
-        [(int)$user['mcn_id']]
-    );
-
+    $authorizedVenues = incomeAuthorizedMcnVenues($database, $user['mcn_id']);
     if (!$authorizedVenues) {
         respond(1002, '当前账号没有可管理场地');
     }
@@ -58,34 +50,25 @@ try {
     $todayEnd = $reportDate->modify('+1 day')->format('Y-m-d 00:00:00');
 
     $orderParams = array_merge([$todayStart, $todayEnd], $venueIds);
-    $orderRows = $database->query(
-        "SELECT COUNT(*) AS order_count,
-                COALESCE(SUM(payment_amount), 0) AS order_total
-         FROM orders
-         WHERE end_time >= ? AND end_time < ?
-           AND status = '已完成'
-           AND pays_type != '能量'
-           AND (note <> 'gift' OR note IS NULL)
-           AND reservation_id IN ($in)",
-        $orderParams
-    );
-    $orderRow = $orderRows[0] ?? [];
-
-    $deductionParams = array_merge([$todayStart, $todayEnd], $venueIds);
-    $deductionRows = $database->query(
-        "SELECT COALESCE(SUM(ROUND(o.payment_amount * 0.10, 2)), 0) AS promotion_deduction
-         FROM orders o
-         INNER JOIN users u ON u.uid = o.uid
-         INNER JOIN venues promotion_venue ON promotion_venue.invite_code = u.invitation_code
-         WHERE o.end_time >= ? AND o.end_time < ?
+    $channelRows = incomeDeviceChannelRows(
+        $database,
+        "WHERE o.end_time >= ? AND o.end_time < ?
            AND o.status = '已完成'
            AND o.pays_type != '能量'
            AND (o.note <> 'gift' OR o.note IS NULL)
-           AND o.reservation_id IN ($in)
-           AND promotion_venue.id <> o.reservation_id",
-        $deductionParams
+           AND o.reservation_id IN ($in)",
+        $orderParams,
+        true
     );
-    $promotionDeduction = (float)($deductionRows[0]['promotion_deduction'] ?? 0);
+    if ($channelRows === false) {
+        throw new RuntimeException('MCN device income query failed');
+    }
+    $channels = incomeChannelSummary($channelRows);
+    $deviceEstimates = incomeDashboardDeviceEstimates($channels, $user['role_id']);
+    $channelRowsByVenue = [];
+    foreach ($channelRows as $row) {
+        $channelRowsByVenue[(int)$row['reservation_id']][] = $row;
+    }
 
     $giftParams = array_merge([$todayStart, $todayEnd], $venueIds);
     $giftRows = $database->query(
@@ -126,51 +109,16 @@ try {
     );
     $todayInviteUsers = (int)($inviteRows[0]['invite_user_count'] ?? 0);
 
-    $devicePaymentBeforeDeduction = (float)($orderRow['order_total'] ?? 0);
-    if ((int)$user['role_id'] === 4) {
-        $devicePaymentBeforeDeduction *= 0.8;
-    }
-    $devicePayment = $devicePaymentBeforeDeduction - $promotionDeduction;
-
     $breakdownParams = array_merge(
-        [$todayStart, $todayEnd], $venueIds,
-        [$todayStart, $todayEnd], $venueIds,
         [$todayStart, $todayEnd], $venueIds,
         [$todayStart, $todayEnd], $venueIds
     );
     $breakdownRows = $database->query(
         "SELECT v.id AS venue_id,
                 v.venue_name,
-                COALESCE(o.order_count, 0) AS order_count,
-                COALESCE(o.order_total, 0) AS order_total,
-                COALESCE(d.promotion_deduction, 0) AS promotion_deduction,
                 COALESCE(g.gift_total, 0) AS gift_total,
                 COALESCE(i.invite_count, 0) AS invite_count
          FROM venues v
-         LEFT JOIN (
-             SELECT reservation_id, COUNT(*) AS order_count, SUM(payment_amount) AS order_total
-             FROM orders
-             WHERE end_time >= ? AND end_time < ?
-               AND status = '已完成'
-               AND pays_type != '能量'
-               AND (note <> 'gift' OR note IS NULL)
-               AND reservation_id IN ($in)
-             GROUP BY reservation_id
-         ) o ON o.reservation_id = v.id
-         LEFT JOIN (
-             SELECT o.reservation_id,
-                    SUM(ROUND(o.payment_amount * 0.10, 2)) AS promotion_deduction
-             FROM orders o
-             INNER JOIN users u ON u.uid = o.uid
-             INNER JOIN venues promotion_venue ON promotion_venue.invite_code = u.invitation_code
-             WHERE o.end_time >= ? AND o.end_time < ?
-               AND o.status = '已完成'
-               AND o.pays_type != '能量'
-               AND (o.note <> 'gift' OR o.note IS NULL)
-               AND o.reservation_id IN ($in)
-               AND promotion_venue.id <> o.reservation_id
-             GROUP BY o.reservation_id
-         ) d ON d.reservation_id = v.id
          LEFT JOIN (
              SELECT reservation_id, SUM(payment_amount) AS gift_total
              FROM gift_orders
@@ -188,15 +136,38 @@ try {
              GROUP BY iv.id
          ) i ON i.venue_id = v.id
          WHERE v.id IN ($in)
-         ORDER BY order_total DESC, v.id ASC",
+         ORDER BY v.id ASC",
         array_merge($breakdownParams, $venueIds)
     );
 
-    foreach ([$orderRows, $deductionRows, $giftRows, $promotionRows, $inviteRows, $breakdownRows] as $rows) {
+    foreach ([$giftRows, $promotionRows, $inviteRows, $breakdownRows] as $rows) {
         if ($rows === false) {
             throw new RuntimeException('MCN summary query failed');
         }
     }
+
+    $venueSummaries = [];
+    foreach ($breakdownRows as $row) {
+        $venueId = (int)$row['venue_id'];
+        $venueChannels = incomeChannelSummary($channelRowsByVenue[$venueId] ?? []);
+        $venueEstimate = incomeDashboardDeviceEstimates($venueChannels, $user['role_id']);
+        $orderTotal = array_sum(array_column($venueChannels, 'total_amount'));
+        $venueGift = ((float)$row['gift_total'] / 10) * 0.6;
+        $venueSummaries[] = [
+            'venue_id' => $venueId,
+            'venue_name' => $row['venue_name'],
+            'order_count' => array_sum(array_column($venueChannels, 'total_records')),
+            'order_total' => number_format($orderTotal, 2, '.', ''),
+            'promotion_deduction' => number_format($venueEstimate['deduction'], 2, '.', ''),
+            'gift_payment' => number_format($venueGift, 2, '.', ''),
+            'estimated_income' => number_format($venueEstimate['device_income'] + $venueGift, 2, '.', ''),
+            'invite_count' => (int)$row['invite_count'],
+        ];
+    }
+    usort($venueSummaries, function ($left, $right) {
+        return (float)$right['order_total'] <=> (float)$left['order_total']
+            ?: $left['venue_id'] <=> $right['venue_id'];
+    });
 
     respond(0, 'ok', [
         'period' => $period,
@@ -208,37 +179,21 @@ try {
         'venue_name' => '全部场地汇总',
         'venue_level' => 'MULTI',
         'withdraw_ratio' => null,
-        'orderCount' => (int)($orderRow['order_count'] ?? 0),
+        'orderCount' => array_sum(array_column($channels, 'total_records')),
         'reservationCount' => 0,
         'queue_length' => 0,
-        'totalPayment' => number_format($devicePayment + $giftPayment, 2, '.', ''),
-        'totalPaymentBeforeDeduction' => number_format($devicePaymentBeforeDeduction + $giftPayment, 2, '.', ''),
-        'promotionDeduction' => number_format($promotionDeduction, 2, '.', ''),
+        'totalPayment' => number_format($deviceEstimates['device_income'] + $giftPayment, 2, '.', ''),
+        'totalPaymentBeforeDeduction' => number_format($deviceEstimates['device_before_deduction'] + $giftPayment, 2, '.', ''),
+        'promotionDeduction' => number_format($deviceEstimates['deduction'], 2, '.', ''),
         'promotionIncome' => number_format($promotionIncome, 2, '.', ''),
-        'devicePaymentBeforeDeduction' => number_format($devicePaymentBeforeDeduction, 2, '.', ''),
-        'devicePayment' => number_format($devicePayment, 2, '.', ''),
+        'devicePaymentBeforeDeduction' => number_format($deviceEstimates['device_before_deduction'], 2, '.', ''),
+        'devicePayment' => number_format($deviceEstimates['device_income'], 2, '.', ''),
+        'rcDeviceIncome' => number_format($deviceEstimates['rc_income'], 2, '.', ''),
+        'traffic_scope' => 'mcn',
+        'trafficPromotionIncome' => number_format($deviceEstimates['traffic_income'], 2, '.', ''),
         'giftPayment' => number_format($giftPayment, 2, '.', ''),
         'todayInviteUsers' => $todayInviteUsers,
-        'venues' => array_map(function ($row) use ($user) {
-            $orderTotal = (float)$row['order_total'];
-            $deviceIncomeBeforeDeduction = (int)$user['role_id'] === 4
-                ? $orderTotal * 0.8
-                : $orderTotal;
-            $promotionDeduction = (float)$row['promotion_deduction'];
-            $giftPayment = ((float)$row['gift_total'] / 10) * 0.6;
-            $estimatedIncome = $deviceIncomeBeforeDeduction - $promotionDeduction + $giftPayment;
-
-            return [
-                'venue_id' => (int)$row['venue_id'],
-                'venue_name' => $row['venue_name'],
-                'order_count' => (int)$row['order_count'],
-                'order_total' => number_format($orderTotal, 2, '.', ''),
-                'promotion_deduction' => number_format($promotionDeduction, 2, '.', ''),
-                'gift_payment' => number_format($giftPayment, 2, '.', ''),
-                'estimated_income' => number_format($estimatedIncome, 2, '.', ''),
-                'invite_count' => (int)$row['invite_count'],
-            ];
-        }, $breakdownRows ?: []),
+        'venues' => $venueSummaries,
     ]);
 } catch (Throwable $e) {
     error_log('MultiVenueSummary error: ' . $e->getMessage());

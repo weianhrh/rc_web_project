@@ -142,6 +142,19 @@
             outline-offset: 2px;
         }
 
+        .traffic-detail-label {
+            display: block;
+            width: fit-content;
+            margin-top: 6px;
+            color: #315f93;
+            font-size: 12px;
+            line-height: 1.35;
+        }
+
+        .order-metric:hover .traffic-detail-label {
+            text-decoration: underline;
+        }
+
         .metric-item.promo-metric::after {
             background: rgba(21, 148, 95, .1);
         }
@@ -1086,6 +1099,9 @@ body.all-venue-mode #nav-container {
   }
 }
 
+      .traffic-only .metrics-grid > :not(#trafficIncomeLink),
+      .traffic-only .venue-status-wrap,
+      .traffic-only .venue-row-sub,
       #mcnReportControls[hidden],
       .all-venue-mode #inviteActions,
       .all-venue-mode #inviteMeta,
@@ -1173,15 +1189,17 @@ body.all-venue-mode #nav-container {
     </div>
 
     <div class="metric-item">
-        <div class="metric-label">国内设备收益</div>
+        <div class="metric-label">RC物联设备收益</div>
         <div class="metric-value" id="devicePayment">¥0.00</div>
         <i class="fas fa-car-side metric-icon"></i>
     </div>
-    <div class="metric-item">
+    <a class="metric-item order-metric" id="trafficIncomeLink"
+       href="/res/incomedetailsv2.html?channel=promotion&amp;from=dashboard">
         <div class="metric-label" id="reportTrafficIncomeLabel">今日推广流量收益</div>
-        <div class="metric-value" id="queue-length">¥0.00</div>
-        <i class="fas fa-globe-asia metric-icon"></i>
-    </div>
+        <div class="metric-value" id="trafficPromotionIncome">¥—</div>
+        <span class="traffic-detail-label"><span id="trafficScopeLabel"></span>查看明细 <i class="fas fa-angle-right" aria-hidden="true"></i></span>
+        <i class="fas fa-globe-asia metric-icon" aria-hidden="true"></i>
+    </a>
 
     <div class="metric-item promo-metric" onclick="window.location.href='/res/Promotion_Reward.html'">
         <div class="metric-label" id="reportPromotionLabel">预估推广收益</div>
@@ -1375,6 +1393,23 @@ body.all-venue-mode #nav-container {
             const data = result.data;
             const dayLabel = isAll && data.period === 'yesterday' ? '昨日' : '今日';
             document.getElementById('reportTrafficIncomeLabel').textContent = `${dayLabel}推广流量收益`;
+            const trafficDetailParams = new URLSearchParams({ channel: 'promotion', from: 'dashboard' });
+            if (isAll && data.period === 'yesterday') trafficDetailParams.set('period', 'yesterday');
+            document.getElementById('trafficIncomeLink').href = '/res/incomedetailsv2.html?' + trafficDetailParams.toString();
+            document.getElementById('trafficPromotionIncome').textContent = `¥${data.trafficPromotionIncome ?? '—'}`;
+            const trafficScopeLabels = { platform: '全部场地', mcn: '关联场地' };
+            const trafficScopeLabel = trafficScopeLabels[data.traffic_scope];
+            document.getElementById('trafficScopeLabel').textContent = trafficScopeLabel ? trafficScopeLabel + ' · ' : '';
+
+            document.body.classList.toggle('traffic-only', data.traffic_only === true);
+            if (data.traffic_only) {
+              document.getElementById('venue-name').textContent = '推广流量收益';
+              document.getElementById('venue-id').textContent = '（全部场地）';
+              window.__venueId = null;
+              window.dispatchEvent(new CustomEvent('workspace-venue-ready', { detail: { venue_id: null, read_only: true } }));
+              return;
+            }
+
             document.getElementById('reportIncomeLabel').textContent = `预估${dayLabel}收益`;
             document.getElementById('reportPromotionLabel').textContent = isAll ? `${dayLabel}预估推广收益` : '预估推广收益';
             if (isAll) {
@@ -1394,10 +1429,9 @@ body.all-venue-mode #nav-container {
               : `(场地ID: ${data.venue_id})`;
 
             document.getElementById('totalPayment').textContent = `¥${data.totalPayment ?? '0.00'}`;
-            document.getElementById('devicePayment').textContent = `¥${data.devicePayment ?? '0.00'}`;
+            document.getElementById('devicePayment').textContent = `¥${data.rcDeviceIncome ?? '—'}`;
             document.getElementById('giftPayment').textContent = `¥${data.giftPayment ?? '0.00'}`;
             document.getElementById('promotionIncome').textContent = `¥${data.promotionIncome ?? '0.00'}`;
-            document.getElementById('queue-length').textContent = '¥0.00';
             document.getElementById('orderCount').textContent = `${data.orderCount ?? 0} 单`;
 
             const inviteCount = Number(data.todayInviteUsers || 0);
