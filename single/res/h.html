@@ -247,6 +247,12 @@
             background: var(--primary);
         }
 
+        .external-end-btn {
+            border: 1px solid #d6e3ff;
+            background: #eef3ff;
+            color: #365bb8;
+        }
+
         .op-btn:disabled {
             opacity: .55;
             cursor: not-allowed;
@@ -375,7 +381,7 @@
         driving: {
             title: '订单管理',
             desc: '当前展示：正在驾驶的订单',
-            subtitle: '查看正在驾驶订单，RC 订单可手动结束',
+            subtitle: '查看正在驾驶订单，可手动结束异常订单',
             emptyText: '暂无正在驾驶订单'
         }
     };
@@ -484,14 +490,26 @@
             const duration = isExternal && order.driving_duration == null
                 ? '-'
                 : `${escapeHtml(order.driving_duration || '0')}分钟`;
-            const completeAction = isExternal ? '' : `
-                <button class="op-btn complete-btn"
-                        data-order="${orderNumber}"
-                        ${order.order_status !== "正在驾驶" ? "disabled" : ""}
-                        onclick="completeOrder(this.dataset.order, this)">
-                    结束订单
-                </button>
-            `;
+            let completeAction = '';
+            if (!isExternal) {
+                completeAction = `
+                    <button class="op-btn complete-btn"
+                            data-order="${orderNumber}"
+                            ${order.order_status !== "正在驾驶" ? "disabled" : ""}
+                            onclick="completeOrder(this.dataset.order, this)">
+                        结束订单
+                    </button>
+                `;
+            } else if (order.can_request_end === true && order.order_status === '正在驾驶') {
+                completeAction = `
+                    <button type="button" class="op-btn external-end-btn"
+                            data-order="${orderNumber}"
+                            data-order-table="${escapeHtml(order.external_order_table)}"
+                            onclick="requestEndExternalOrder(this)">
+                        结束订单
+                    </button>
+                `;
+            }
             rows = `
                 ${userDetails}
 
@@ -587,6 +605,34 @@
                 console.error('结束订单失败:', error);
                 alert('网络错误，结束订单失败');
             });
+    }
+
+    async function requestEndExternalOrder(button) {
+        if (button.disabled || !confirm('确认结束该订单的驾驶吗？订单将进入待结算，金额由来源平台回传。')) return;
+
+        button.disabled = true;
+        try {
+            const response = await fetch(`${API_BASE}/api/orders/EndExternalDrivingOrder.php`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    order_number: button.dataset.order,
+                    order_table: button.dataset.orderTable
+                })
+            });
+            const data = await response.json();
+            if (data.code === 200) {
+                alert(data.msg || '已结束驾驶，订单待结算');
+                loadData(currentType);
+            } else {
+                alert(data.msg || '结束订单失败');
+            }
+        } catch (error) {
+            console.error('结束外来平台订单失败:', error);
+            alert('网络错误，结束订单失败');
+        } finally {
+            button.disabled = false;
+        }
     }
 
     function escapeHtml(value) {

@@ -4,6 +4,74 @@ require_once '../Database.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
 
+function violationMediaReply($code, $message, $data = []) {
+    echo json_encode(['code' => $code, 'msg' => $message, 'data' => $data], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function violationMediaSignature($user, $sessionToken, $venueId, $nonce) {
+    $scope = implode(':', [
+        'rc-mcn-violation-media-v1',
+        (int)$user['id'],
+        (int)$user['mcn_id'],
+        $venueId,
+        hash('sha256', $sessionToken),
+        $nonce,
+    ]);
+    // The server-held login hash signs the grant and changing the password invalidates it.
+    return hash_hmac('sha256', $scope, $user['password']);
+}
+
+function violationMediaIsUnlocked($user, $sessionToken, $venueId, $token) {
+    if (empty($user['password']) || !is_string($token)
+        || !preg_match('/\A([a-f0-9]{32})\.([a-f0-9]{64})\z/', $token, $parts)) {
+        return false;
+    }
+
+    return hash_equals(violationMediaSignature($user, $sessionToken, $venueId, $parts[1]), $parts[2]);
+}
+
+function violationMediaCheckPassword($user, $password) {
+    require_once __DIR__ . '/../RedisHelper.php';
+    $redis = new RedisHelper();
+    try {
+        $redis->connect('127.0.0.1', 6379, 2);
+        $redis->selectDb(3);
+        $client = $redis->getNative();
+        $key = 'rc:mcn:violation-media:attempts:' . (int)$user['id'];
+        $script = <<<'LUA'
+local attempts = redis.call('incr', KEYS[1])
+if attempts == 1 then redis.call('expire', KEYS[1], 300) end
+return attempts
+LUA;
+        $attempts = (int)$client->eval($script, [$key], 1);
+        if ($attempts <= 0) {
+            throw new RuntimeException('Violation media attempt counter unavailable');
+        }
+        if ($attempts > 5) {
+            return 429;
+        }
+        if (!password_verify($password, (string)($user['password'] ?? ''))) {
+            return 403;
+        }
+        $client->del($key);
+        return 0;
+    } finally {
+        $redis->close();
+    }
+}
+
+function violationMediaDetails($rows) {
+    if (!$rows) {
+        return [];
+    }
+    foreach ($rows as &$row) {
+        $row['has_violation_media'] = (bool)$row['has_violation_media'];
+    }
+    unset($row);
+    return $rows;
+}
+
 function logSql($sql, $params = []) {
     $logFile = __DIR__ . '/sql_log.txt';
     $timestamp = date('Y-m-d H:i:s');
@@ -53,7 +121,7 @@ function isBeforeLimitDateTime($value, $limitDateTime) {
 $database = new Database();
 $session_token = $_COOKIE['session_token'] ?? null;
 
-if (!$session_token) {
+if (!is_string($session_token) || $session_token === '') {
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或会话已过期', 'data' => []], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -76,7 +144,72 @@ $user_venue_id = intval($user['venue_id'] ?? 0);
 $username = trim($user['username'] ?? '');
 // MCN identity comes only from the authenticated account, never query parameters.
 $isMcnAccount = !empty($user['is_mcn']) || ($user['account_type'] ?? 'single') === 'mcn';
-$canViewViolationMedia = !$isMcnAccount;
+$isVenueLimited = $isMcnAccount || $role_id === 3 || $role_id === 4;
+if ($isVenueLimited && $user_venue_id <= 0) {
+    violationMediaReply(403, '当前账号未绑定场地，无法查看违规记录');
+}
+if ($isMcnAccount) {
+    $mcnId = (int)($user['mcn_id'] ?? 0);
+    if ($mcnId <= 0 || empty($user['id'])) {
+        violationMediaReply(403, 'MCN机构不存在或已停用');
+    }
+    try {
+        $membership = $database->query(
+            "SELECT mv.venue_id FROM mcn_venues mv
+             INNER JOIN mcn_organizations mo ON mo.id = mv.mcn_id AND mo.status = 1
+             WHERE mv.mcn_id = ? AND mv.venue_id = ? AND mv.status = 1
+             LIMIT 1",
+            [$mcnId, $user_venue_id]
+        );
+        if ($membership === false) {
+            throw new RuntimeException('MCN venue query failed');
+        }
+    } catch (Throwable $e) {
+        error_log('Violation media MCN venue lookup failed: ' . $e->getMessage());
+        violationMediaReply(500, '场地权限查询失败，请稍后重试');
+    }
+    if (!$membership) {
+        violationMediaReply(403, '无权查看当前场地的违规记录');
+    }
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    if (!$isMcnAccount) {
+        violationMediaReply(403, '当前账号无需进行此验证');
+    }
+    $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+    if ($contentType !== 'application/json' || ($origin !== '' && $origin !== 'https://open.rcwulian.cn')) {
+        violationMediaReply(403, '请求来源无效，请从违规记录页面操作');
+    }
+    $input = json_decode(file_get_contents('php://input'), true);
+    $password = $input['password'] ?? null;
+    if (!is_string($password) || $password === '' || strlen($password) > 4096) {
+        violationMediaReply(400, '请输入当前 MCN 机构的登录密码');
+    }
+    try {
+        $result = violationMediaCheckPassword($user, $password);
+        if ($result === 429) {
+            violationMediaReply(429, '尝试次数过多，请稍后再试');
+        }
+        if ($result === 403) {
+            violationMediaReply(403, '登录密码不正确，请重试');
+        }
+        $nonce = bin2hex(random_bytes(16));
+        $signature = violationMediaSignature($user, $session_token, $user_venue_id, $nonce);
+        violationMediaReply(0, '验证成功', ['violation_media_token' => $nonce . '.' . $signature]);
+    } catch (Throwable $e) {
+        error_log('Violation media password validation unavailable: ' . get_class($e));
+        violationMediaReply(500, '暂时无法验证密码，请稍后重试');
+    }
+}
+
+$canViewViolationMedia = !$isMcnAccount || violationMediaIsUnlocked(
+    $user,
+    $session_token,
+    $user_venue_id,
+    $_SERVER['HTTP_X_VIOLATION_MEDIA_TOKEN'] ?? ''
+);
 $deviceImageSelect = $canViewViolationMedia ? 'db.image_url' : 'NULL AS image_url';
 $venueImageSelect = $canViewViolationMedia
     ? 'vb.image_url, vb.image_url_2, vb.image_url_3, vb.image_url AS image1, vb.image_url_2 AS image2, vb.image_url_3 AS image3'
@@ -99,18 +232,7 @@ if ($raw_venue_id !== null && $raw_venue_id !== '' && $raw_venue_id !== 'all') {
 
 $get_default = isset($_GET['get_default']) && $_GET['get_default'] == '1';
 
-// ✅ role_id == 3 / 4 是场地方，只允许看自己绑定场地
-if ($role_id === 3 || $role_id === 4) {
-    if ($user_venue_id <= 0) {
-        echo json_encode([
-            'code' => 403,
-            'msg' => '当前账号未绑定场地，无法查看违规记录',
-            'data' => []
-        ], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    // 强制覆盖前端传来的 venue_id
+if ($isVenueLimited) {
     $venue_id = $user_venue_id;
 }
 
@@ -147,7 +269,8 @@ if ($isDateLimitedUser) {
                 'end_date' => $end_date,
                 'selected_venue_id' => null,
                 'role_id' => $role_id,
-                'is_venue_limited' => ($role_id === 3 || $role_id === 4),
+                'is_venue_limited' => $isVenueLimited,
+                'requires_violation_media_password' => $isMcnAccount,
                 'can_view_violation_media' => $canViewViolationMedia,
                 'visible_from' => $visibleFrom
             ]
@@ -170,7 +293,7 @@ if ($isDateLimitedUser) {
  */
 $selectedVenueId = null;
 
-if ($role_id === 3 || $role_id === 4) {
+if ($isVenueLimited) {
     // ✅ 场地方永远只能看自己的场地
     $selectedVenueId = $user_venue_id;
 } else {
@@ -217,6 +340,7 @@ try {
             db.serial_number,
             db.created_at,
             {$deviceImageSelect},
+            LOWER(TRIM(COALESCE(db.image_url, ''))) NOT IN ('', 'null') AS has_violation_media,
             db.ban_duration,
             db.ban_end_time,
             db.ban_reason
@@ -256,6 +380,9 @@ try {
             vb.created_at,
 
             {$venueImageSelect},
+            (LOWER(TRIM(COALESCE(vb.image_url, ''))) NOT IN ('', 'null')
+                OR LOWER(TRIM(COALESCE(vb.image_url_2, ''))) NOT IN ('', 'null')
+                OR LOWER(TRIM(COALESCE(vb.image_url_3, ''))) NOT IN ('', 'null')) AS has_violation_media,
 
             vb.ban_duration,
             vb.ban_end_time,
@@ -297,6 +424,7 @@ try {
             NULL AS serial_number,
             vr.ban_start_time AS created_at,
             NULL AS image_url,
+            0 AS has_violation_media,
             vr.ban_duration,
             vr.ban_end_time,
             vr.ban_reason,
@@ -387,15 +515,16 @@ try {
             'device_count' => $device_count,
             'venue_count' => $venue_count,
             'voice_room_count' => $voice_room_count,
-            'device_bans' => $device_details ?: [],
-            'venue_bans' => $venue_details ?: [],
-            'voice_room_bans' => $voice_room_details ?: [],
+            'device_bans' => violationMediaDetails($device_details),
+            'venue_bans' => violationMediaDetails($venue_details),
+            'voice_room_bans' => violationMediaDetails($voice_room_details),
             'venue_stats' => $venue_stats ?: [],
             'start_date' => $start_date,
             'end_date' => $end_date,
             'selected_venue_id' => $selectedVenueId,
             'role_id' => $role_id,
-            'is_venue_limited' => ($role_id === 3 || $role_id === 4),
+            'is_venue_limited' => $isVenueLimited,
+            'requires_violation_media_password' => $isMcnAccount,
             'can_view_violation_media' => $canViewViolationMedia,
             'visible_from' => $isDateLimitedUser ? $visibleFrom : ''
         ]

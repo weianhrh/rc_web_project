@@ -435,6 +435,43 @@
             cursor: pointer;
             margin-top: 6px;
         }
+        .violation-media-unlock,
+        .violation-password-dialog button {
+            align-self: flex-start;
+            padding: 6px 11px;
+            border: 1px solid #c7d6ff;
+            border-radius: 6px;
+            color: #3159b4;
+            background: #eff4ff;
+            cursor: pointer;
+            font: inherit;
+            font-size: 13px;
+        }
+        .violation-password-dialog {
+            width: min(390px, calc(100vw - 32px));
+            margin: auto;
+            padding: 20px;
+            border: 1px solid #dce3ef;
+            border-radius: 12px;
+            color: var(--text-color);
+            box-shadow: 0 12px 42px rgba(15, 23, 42, .25);
+        }
+        .violation-password-dialog::backdrop { background: rgba(15, 23, 42, .48); }
+        .violation-password-dialog h2 { margin: 0 0 8px; font-size: 17px; }
+        .violation-password-dialog p { margin: 0 0 12px; color: #475569; font-size: 13px; line-height: 1.5; }
+        .violation-password-dialog label { display: block; margin-bottom: 5px; font-size: 13px; }
+        .violation-password-dialog input {
+            width: 100%;
+            padding: 8px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font: inherit;
+        }
+        .violation-password-dialog .violation-password-error { margin: 8px 0 0; color: #a62b21; }
+        .violation-password-error:empty { display: none; }
+        .violation-password-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+        .violation-password-actions button:first-child { background: #fff; color: #475569; border-color: #cbd5e1; }
+        .violation-password-actions button:disabled { opacity: .55; cursor: wait; }
 .violation-media-box {
     margin-top: 6px;
 }
@@ -778,15 +815,112 @@
     </div>
 </div>
 
+<dialog class="violation-password-dialog" id="violation-password-dialog" aria-labelledby="violation-password-title" aria-describedby="violation-password-description">
+    <form id="violation-password-form" method="dialog" autocomplete="off">
+        <h2 id="violation-password-title">查看违规图片及视频</h2>
+        <p id="violation-password-description">请输入当前 MCN 账号的登录密码。</p>
+        <label for="violation-password">登录密码</label>
+        <input id="violation-password" type="password" required autocomplete="off" autofocus>
+        <p id="violation-password-error" class="violation-password-error" role="alert"></p>
+        <div class="violation-password-actions">
+            <button type="button" onclick="closeViolationPasswordDialog()">取消</button>
+            <button type="submit" id="violation-password-submit">验证</button>
+        </div>
+    </form>
+</dialog>
+
 <script>
+    const BAN_RECORD_API = '/api/operat/ban_record.php';
     let isMultiVenueMode = true;
     let venueMap = {};
     let allRecordsCache = [];
     let canViewViolationMedia = false;
+    let requiresViolationMediaPassword = false;
+    let violationMediaToken = '';
+    let violationUnlockRequest = null;
+    let latestBanDataUrl = '';
+    let latestBanDataRequestId = 0;
     let venueStatsCache = [];
     let currentUser = null;
     let currentRoleId = 0;
     let currentRangeType = 'week';
+
+    const violationPasswordDialog = document.getElementById('violation-password-dialog');
+    const violationPasswordInput = document.getElementById('violation-password');
+    const violationPasswordError = document.getElementById('violation-password-error');
+    const violationPasswordSubmit = document.getElementById('violation-password-submit');
+    document.getElementById('violation-password-form').addEventListener('submit', unlockViolationMedia);
+    violationPasswordDialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeViolationPasswordDialog();
+    });
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted || !requiresViolationMediaPassword) return;
+        violationMediaToken = '';
+        if (violationPasswordDialog.open) closeViolationPasswordDialog();
+        fetchBanData(latestBanDataUrl);
+    });
+
+    function openViolationPasswordDialog() {
+        if (!requiresViolationMediaPassword || canViewViolationMedia || violationMediaToken || violationPasswordDialog.open) return;
+        violationPasswordDialog.showModal();
+        violationPasswordInput.focus();
+    }
+
+    function closeViolationPasswordDialog() {
+        if (violationUnlockRequest) violationUnlockRequest.abort();
+        violationUnlockRequest = null;
+        violationPasswordInput.value = '';
+        violationPasswordError.textContent = '';
+        violationPasswordSubmit.disabled = false;
+        violationPasswordDialog.close();
+    }
+
+    async function unlockViolationMedia(event) {
+        event.preventDefault();
+        if (violationUnlockRequest || !violationPasswordInput.value) return;
+
+        const request = new AbortController();
+        violationUnlockRequest = request;
+        const body = JSON.stringify({password: violationPasswordInput.value});
+        violationPasswordInput.value = '';
+        violationPasswordError.textContent = '';
+        violationPasswordSubmit.disabled = true;
+
+        try {
+            const response = await fetch(BAN_RECORD_API, {
+                method: 'POST',
+                credentials: 'same-origin',
+                redirect: 'error',
+                headers: {'Content-Type': 'application/json'},
+                body,
+                signal: request.signal
+            });
+            const res = await response.json();
+            if (request.signal.aborted) return;
+
+            const token = res.data?.violation_media_token;
+            if (res.code !== 0 || typeof token !== 'string' || !token) {
+                violationPasswordError.textContent = res.msg || '验证失败，请重试';
+                violationPasswordInput.focus();
+                return;
+            }
+
+            violationMediaToken = token;
+            violationUnlockRequest = null;
+            closeViolationPasswordDialog();
+            fetchBanData(latestBanDataUrl);
+        } catch (error) {
+            if (request.signal.aborted) return;
+            violationPasswordError.textContent = '验证失败，请稍后重试';
+            violationPasswordInput.focus();
+        } finally {
+            if (violationUnlockRequest === request) {
+                violationUnlockRequest = null;
+                violationPasswordSubmit.disabled = false;
+            }
+        }
+    }
 
 async function loadCurrentUserAndApplyRole() {
     const banVenueWrap = document.getElementById('ban-venue-filter-wrap');
@@ -1021,7 +1155,7 @@ function filterByDate() {
     const start = startInput.value.replace('T', ' ') + ':00';
     const end = endInput.value.replace('T', ' ') + ':00';
 
-    let url = `https://open.rcwulian.cn/api/operat/ban_record.php?get_default=1&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`;
+    let url = `${BAN_RECORD_API}?get_default=1&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`;
 
     if (venueSelect && venueSelect.value && venueSelect.value !== 'all') {
         url += `&venue_id=${encodeURIComponent(venueSelect.value)}`;
@@ -1037,33 +1171,42 @@ function fetchVenueOwnerRecords() {
     isMultiVenueMode = false;
 
     // 后端已经强制 role_id=3 只能返回自己绑定场地
-    const url = 'https://open.rcwulian.cn/api/operat/ban_record.php?get_default=1';
+    const url = `${BAN_RECORD_API}?get_default=1`;
 
     fetchBanData(url);
 }
     function fetchBanRecordsWithDefault() {
         isMultiVenueMode = true;
 
-        const url = 'https://open.rcwulian.cn/api/operat/ban_record.php?get_default=1';
+        const url = `${BAN_RECORD_API}?get_default=1`;
         fetchBanData(url);
     }
 
     function fetchBanData(url) {
+        latestBanDataUrl = url;
+        const requestId = ++latestBanDataRequestId;
+        const headers = violationMediaToken ? {'X-Violation-Media-Token': violationMediaToken} : {};
         canViewViolationMedia = false;
         closePreviewModal();
         document.getElementById('record-list').innerHTML = '<p style="color:#7f8fa4;">正在加载...</p>';
         fetch(url, {
             method: 'GET',
-            credentials: 'include'
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            headers
         })
             .then(res => res.json())
             .then(res => {
+                if (requestId !== latestBanDataRequestId) return;
                 if (res.code !== 0) {
-                    document.getElementById('record-list').innerHTML = `<p style="color:red;">${res.msg || '查询失败'}</p>`;
+                    document.getElementById('record-list').innerHTML = `<p style="color:red;">${escHtml(res.msg || '查询失败')}</p>`;
                     return;
                 }
 
                 canViewViolationMedia = res.data.can_view_violation_media === true;
+                requiresViolationMediaPassword = res.data.requires_violation_media_password === true;
+                if (!canViewViolationMedia) violationMediaToken = '';
                 const deviceRecords = (res.data.device_bans || []).map(r => ({ ...r, type: 'device' }));
                 const venueRecords = (res.data.venue_bans || []).map(r => ({ ...r, type: 'venue' }));
                 const voiceRoomRecords = (res.data.voice_room_bans || []).map(r => ({ ...r, type: 'voice_room' }));
@@ -1082,6 +1225,7 @@ if (currentRoleId !== 3) {
 renderRecords();
             })
             .catch(err => {
+                if (requestId !== latestBanDataRequestId) return;
                 console.error('获取违规记录失败:', err);
                 document.getElementById('record-list').innerHTML = '<p style="color:red;">查询失败</p>';
             });
@@ -1373,7 +1517,16 @@ function renderRecords() {
                 .filter(url => url !== '' && url.toLowerCase() !== 'null')
         )].slice(0, 3);
 
-        let imageHtml = canViewViolationMedia ? '' : '<span style="color:#7f8fa4;font-size:12px;">当前账号无权查看违规图片及视频</span>';
+        let imageHtml = '';
+        if (!canViewViolationMedia) {
+            if (requiresViolationMediaPassword) {
+                if (!violationMediaToken && item.has_violation_media === true) {
+                    imageHtml = '<button type="button" class="violation-media-unlock" onclick="openViolationPasswordDialog()">查看图片</button>';
+                }
+            } else {
+                imageHtml = '<span style="color:#7f8fa4;font-size:12px;">当前账号无权查看违规图片及视频</span>';
+            }
+        }
 
         if (canViewViolationMedia && imageUrls.length > 0) {
             const createdAtTime = item.created_at

@@ -206,7 +206,7 @@ function completeOrderStopImageBySerialNumber($database, $serial_number)
     $zegoUrl = 'https://open.rcwulian.cn/api/orders/send_room_ban_message.php';
     completeOrderPostForm($zegoUrl, [
         'room_id' => $roomId,
-        'ban_reason' => '订单已结束,请换车驾驶!',
+        'ban_reason' => '订单已被手动结束,请换车驾驶!',
     ]);
 }
 
