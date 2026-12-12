@@ -63,7 +63,7 @@ function build_query_with_to_user_ids(array $params, array $toUserIds): string {
     return $query;
 }
 
-function requestDeviceZego(string $action, array $payload, array $toUserIds = []): array {
+function requestDeviceZego(string $action, array $payload, array $toUserIds = [], int $timeout = 8): array {
     global $appId, $serverSecret, $rtcApiUrl;
     $timestamp = time();
     $signatureNonce = generate_signature_nonce_hex16();
@@ -91,8 +91,8 @@ function requestDeviceZego(string $action, array $payload, array $toUserIds = []
     curl_setopt_array($ch, [
         CURLOPT_URL            => $url,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 8,
-        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT        => max(1, min(8, $timeout)),
+        CURLOPT_CONNECTTIMEOUT => max(1, min(5, $timeout)),
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_FOLLOWLOCATION => true,
         CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
@@ -107,6 +107,25 @@ function requestDeviceZego(string $action, array $payload, array $toUserIds = []
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     return [$resp, $curlErr, (int)$httpCode];
+}
+
+if (($_SERVER['REQUEST_METHOD']==='GET' && ($_GET['view']??'')==='device_debug')
+    || ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['command_type']??'')==='device_debug')) {
+    header('Cache-Control: private, no-store');
+    require_once __DIR__.'/DeviceDebugService.php';
+    try {
+        if($_SERVER['REQUEST_METHOD']==='POST'){ignore_user_abort(true);set_time_limit(40);}
+        $debugDb=new Database();$debugToken=$_COOKIE['session_token']??'';
+        $debugUser=is_string($debugToken)&&$debugToken!==''?$debugDb->getUserBySessionToken($debugToken):null;
+        if (!$debugUser || empty($debugUser['id'])) throw new RuntimeException('请先登录',1001);
+        $debugInput=$_SERVER['REQUEST_METHOD']==='GET'?$_GET:$_POST;
+        $debugResult=handleDeviceDebug($debugDb,$debugUser,$debugToken,$debugInput,$_SERVER['REQUEST_METHOD'],'requestDeviceZego');
+        json_out(200,'ok',$debugResult);
+    } catch (Throwable $e) {
+        $code=in_array($e->getCode(),[400,403,404,409,502,1001],true)?$e->getCode():500;
+        if($code===500)error_log('DeviceDebug: '.$e->getMessage());
+        json_out($code,$code===500?'调试操作失败，设备保持保护状态，请刷新后核实':$e->getMessage());
+    }
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

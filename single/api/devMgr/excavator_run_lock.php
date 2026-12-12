@@ -30,12 +30,16 @@ function restore_vehicle_states($database, $states) {
 
 function cleanup_expired_locks($database) {
     $expired = $database->query(
-        'SELECT room_id FROM excavator_auto_run_locks WHERE expires_at < NOW() ORDER BY expires_at ASC LIMIT 100'
+        'SELECT room_id, vehicle_states FROM excavator_auto_run_locks WHERE expires_at < NOW() ORDER BY expires_at ASC'
     );
     if (!$expired) return 0;
 
     $count = 0;
     foreach ($expired as $row) {
+        $states = json_decode($row['vehicle_states'], true);
+        // Debug sessions remain unshared until explicit stop-and-finish succeeds.
+        if (!empty($states[0]['debug_session'])) continue;
+        if ($count >= 100) break;
         $roomId = (string)$row['room_id'];
         $database->beginTransaction();
         try {
@@ -44,6 +48,11 @@ function cleanup_expired_locks($database) {
                 array($roomId)
             );
             if ($locked) {
+                $states = json_decode($locked[0]['vehicle_states'], true);
+                if (!empty($states[0]['debug_session'])) {
+                    $database->rollBack();
+                    continue;
+                }
                 restore_vehicle_states($database, json_decode($locked[0]['vehicle_states'], true));
                 $database->query('DELETE FROM excavator_auto_run_locks WHERE room_id = ?', array($roomId), true);
                 $count++;
@@ -246,6 +255,11 @@ if ($action === 'release') {
         if (!$locked) {
             $database->rollBack();
             out(409, '运行锁不存在或已释放', array(), 409);
+        }
+        $states = json_decode($locked[0]['vehicle_states'], true);
+        if (!empty($states[0]['debug_session'])) {
+            $database->rollBack();
+            out(409, '请通过设备调试页停止并结束调试，不可直接恢复共享', array(), 409);
         }
         restore_vehicle_states($database, json_decode($locked[0]['vehicle_states'], true));
         $database->query(

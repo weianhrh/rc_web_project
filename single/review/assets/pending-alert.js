@@ -19,12 +19,9 @@
       acknowledged[source] = {count:state[source].count, keys:new Set(state[source].keys)};
     });
   }
-  function checkinOpen() {
-    return Boolean(document.querySelector('[data-rc-checkin-dialog="true"]'));
-  }
-  function close(restoreFocus = true) {
+  function close() {
     dialog.hidden = true;
-    if (restoreFocus && previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) previousFocus.focus();
+    if (previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) previousFocus.focus();
     previousFocus = null;
   }
   function counts() {
@@ -34,10 +31,7 @@
   function update() {
     counts();
     const pending = sources.some(source => state[source].count > 0);
-    const signin = checkinOpen();
-    if (workbench.currentLeftModule() === 'image') { acknowledge(); close(!signin); return; }
-    // 签到优先；这里只隐藏提醒，不把尚未查看的图文内容视为已提醒。
-    if (signin) { close(false); return; }
+    if (workbench.currentLeftModule() === 'image') { acknowledge(); close(); return; }
     if (!pending) { close(); return; }
     const fresh = sources.some(source => {
       const current = state[source], seen = acknowledged[source];
@@ -90,15 +84,13 @@
   later.addEventListener('click', () => { acknowledge(); close(); });
   go.addEventListener('click', () => { acknowledge(); close(); workbench.openImageReview(); });
   document.addEventListener('keydown', event => {
-    if (dialog.hidden || checkinOpen()) return;
+    if (dialog.hidden) return;
     if (event.key === 'Escape') { event.preventDefault(); acknowledge(); close(); }
     if (event.key === 'Tab') {
       if (event.shiftKey && document.activeElement === later) { event.preventDefault(); go.focus(); }
       else if (!event.shiftKey && document.activeElement === go) { event.preventDefault(); later.focus(); }
     }
   });
-  window.addEventListener('review-checkin-open', update);
-  window.addEventListener('review-checkin-close', update);
   window.addEventListener('review-left-module-change', () => { update(); poll(); });
   window.addEventListener('message', event => {
     if (event.origin !== location.origin || !frame || event.source !== frame.contentWindow || !event.data || event.data.type !== 'image-card-count') return;

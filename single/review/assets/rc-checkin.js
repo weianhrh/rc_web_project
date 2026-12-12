@@ -5,19 +5,21 @@
   const API = window.ReviewAPI;
   const host = document.getElementById('rcCheckinHost');
   const status = document.getElementById('rcCheckinStatus');
-  if (!API || !host) return;
+  if (!API || !host || !status) return;
   let active = null, completedKey = '', checking = false, queued = false;
+  let statusTimer;
   const el = (tag, cls, value) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (value !== undefined) node.textContent = value;
     return node;
   };
-  function emit(type) { window.dispatchEvent(new CustomEvent(type)); }
-  function connectionError(error) {
-    if (!status) return;
-    status.textContent = /登录/.test(error.message || '') ? 'RC签到登录已失效，请重新登录' : 'RC签到检查暂时失败，正在自动重试';
+  function showStatus(message, error = false) {
+    clearTimeout(statusTimer);
+    status.textContent = message;
+    status.classList.toggle('is-error', error);
     status.hidden = false;
+    if (!error) statusTimer = setTimeout(() => { status.hidden = true; }, 5000);
   }
   async function call(path, options = {}, timeoutMs = 8000) {
     const controller = new AbortController();
@@ -42,33 +44,27 @@
     clearTimeout(prompt.timer);
     prompt.box.remove();
     active = null;
-    if (prompt.previousFocus && document.contains(prompt.previousFocus)) prompt.previousFocus.focus();
-    emit('review-checkin-close');
   }
   function show(info) {
     if (!info.is_makeup && !info.planned_at) return;
     const id = JSON.stringify([info.period || '', info.planned_at || '', Boolean(info.is_makeup)]);
     if (active?.id === id || completedKey === id) return;
     close();
-    const box = el('div', 'rc-checkin-overlay');
-    box.setAttribute('data-rc-checkin-dialog', 'true');
+    const box = el('section', 'rc-checkin-card');
     box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-labelledby', 'rcCheckinTitle');
-    const content = el('div', 'rc-checkin-box');
-    const title = el('h2', '', info.is_makeup ? 'RC物联 · 补签提醒' : 'RC物联 · 签到提醒');
+    box.setAttribute('aria-describedby', 'rcCheckinHint');
+    const title = el('h2', 'rc-checkin-title', info.is_makeup ? 'RC物联 补签' : 'RC物联 签到');
     title.id = 'rcCheckinTitle';
-    content.appendChild(title);
-    if (info.is_makeup) content.append(el('p', '', '本时间段签到不足 3 次'), el('p', '', '给你最后一次补签机会'));
-    else content.appendChild(el('p', '', '计划时间：' + info.planned_at));
+    const hint = el('p', 'rc-checkin-hint', info.is_makeup ? '本时间段签到不足 3 次' : '计划时间：' + info.planned_at);
+    hint.id = 'rcCheckinHint';
     const errorMessage = el('p', 'rc-checkin-error');
     errorMessage.setAttribute('role', 'alert');
     const caption = info.is_makeup ? '立即补签' : '我在';
-    const button = el('button', '', caption);
+    const button = el('button', 'rc-checkin-button', caption);
     button.type = 'button';
-    content.append(errorMessage, button);
-    box.appendChild(content);
-    const prompt = {id, box, button, timer:null, submitting:false, previousFocus:document.activeElement};
+    box.append(title, hint, errorMessage, button);
+    const prompt = {id, box, timer:null, submitting:false};
     active = prompt;
     async function submit(auto) {
       if (active !== prompt || prompt.submitting) return;
@@ -87,7 +83,7 @@
           if (/已有人处理|已经补签过/.test(result.msg || '')) {
             completedKey = id;
             close(prompt);
-            if (!auto) alert('RC物联：' + result.msg);
+            if (!auto) showStatus('RC物联：' + result.msg);
             poll();
             return;
           }
@@ -95,7 +91,7 @@
         }
         completedKey = id;
         close(prompt);
-        alert(auto ? 'RC物联：为避免本时间段签到不足 3 次，系统已自动为您补签一次。' : 'RC物联：' + (result.msg || '签到成功'));
+        showStatus('RC物联：' + (auto ? '已自动补签一次' : (result.msg || '签到成功')));
       } catch (error) {
         if (active !== prompt) return;
         prompt.submitting = false;
@@ -106,8 +102,6 @@
     }
     button.addEventListener('click', () => submit(false));
     host.appendChild(box);
-    emit('review-checkin-open');
-    button.focus();
     if (info.is_makeup) prompt.timer = setTimeout(() => submit(true), 40000);
   }
   async function poll() {
@@ -118,20 +112,18 @@
       const result = await call('/api/checkin/next_prompt_redis.php');
       if (active?.submitting) return;
       if (Number(result.code) !== 200) throw new Error(result.msg || 'RC签到检查失败');
-      if (status) status.hidden = true;
+      if (status.classList.contains('is-error')) status.hidden = true;
       if (!result.show || !result.data) close();
       else show(result.data);
-    } catch (error) { connectionError(error); }
+    } catch (error) {
+      const message = /登录/.test(error.message || '') ? 'RC签到登录已失效，请重新登录' : 'RC签到检查暂时失败，正在自动重试';
+      showStatus(message, true);
+    }
     finally {
       checking = false;
       if (queued) { queued = false; setTimeout(poll, 0); }
     }
   }
-  document.addEventListener('keydown', event => {
-    if (!active || !['Escape', 'Tab'].includes(event.key)) return;
-    event.preventDefault();
-    if (!active.button.disabled) active.button.focus();
-  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
   ['focus', 'pageshow', 'online', 'review-left-module-change'].forEach(type => window.addEventListener(type, poll));
   window.ReviewRcCheckin = {check:poll, isOpen:() => Boolean(active)};

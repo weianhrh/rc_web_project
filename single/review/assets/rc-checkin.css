@@ -1,1 +1,104 @@
-.rc-checkin-overlay{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,17,24,.72);box-sizing:border-box}.rc-checkin-box{box-sizing:border-box;width:min(390px,100%);max-height:90vh;overflow:auto;text-align:center;background:#16343e;color:#e5f2f6;padding:24px;border:1px solid #467483;border-radius:14px;box-shadow:0 18px 65px #0006;font-family:"PingFang SC","Microsoft YaHei",sans-serif}.rc-checkin-box h2{margin:0 0 18px;font-size:20px;color:#36d7ee!important}.rc-checkin-box p{font-size:14px;line-height:1.8;margin:0 0 14px;color:#c4dce4!important;overflow-wrap:anywhere}.rc-checkin-box button{font:inherit;min-width:105px;padding:9px 18px;border:1px solid #35aaca;border-radius:8px;background:#118faf;color:white;cursor:pointer}.rc-checkin-box button:disabled{opacity:.6;cursor:wait}.rc-checkin-box button:focus-visible{outline:3px solid #92e7fa;outline-offset:4px}.rc-checkin-box .rc-checkin-error{color:#ffbcad!important;font-size:13px}.rc-checkin-error:empty{display:none}.rc-checkin-status{position:fixed;left:16px;bottom:14px;z-index:1100;max-width:calc(100vw - 32px);box-sizing:border-box;padding:9px 13px;border:1px solid #b9784e;border-radius:8px;background:#fff3df;color:#795229;font:13px/1.6 "PingFang SC","Microsoft YaHei",sans-serif}.rc-checkin-status[hidden]{display:none}
+.rc-checkin-pane {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.rc-checkin-host {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 12px;
+  background: rgba(0, 0, 0, .3);
+}
+
+.rc-checkin-host-standalone {
+  position: fixed;
+  z-index: 1100;
+}
+
+.rc-checkin-host:empty,
+.rc-checkin-status[hidden],
+.rc-checkin-card .rc-checkin-error:empty {
+  display: none;
+}
+
+.rc-checkin-card {
+  box-sizing: border-box;
+  width: min(300px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 10px;
+  background: #fff;
+  color: #172033;
+  text-align: center;
+}
+
+.rc-checkin-card .rc-checkin-title {
+  margin: 0 0 8px;
+  color: #172033;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.rc-checkin-card .rc-checkin-hint,
+.rc-checkin-card .rc-checkin-error {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rc-checkin-card .rc-checkin-error {
+  color: #b42318;
+}
+
+.rc-checkin-card .rc-checkin-button {
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #276ab9;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.rc-checkin-card .rc-checkin-button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.rc-checkin-card .rc-checkin-button:focus-visible {
+  outline: 2px solid #276ab9;
+  outline-offset: 2px;
+}
+
+.rc-checkin-status {
+  flex: 0 0 auto;
+  margin: 6px 9px;
+  padding: 6px 9px;
+  border: 1px solid #b9d1ee;
+  border-radius: 8px;
+  background: #edf5ff;
+  color: #23486d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.rc-checkin-status.is-error {
+  border-color: #efccab;
+  background: #fff3df;
+  color: #795229;
+}

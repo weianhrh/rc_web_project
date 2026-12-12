@@ -1,7 +1,9 @@
 <?php
 require_once '../Database.php';   // 确保路径正确
+require_once __DIR__ . '/../venue/IncomeRevenueChannels.php';
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: private, no-store');
 date_default_timezone_set('Asia/Shanghai');
 
 $database = new Database();
@@ -101,6 +103,9 @@ foreach ($venueList as $venue) {
         // 驾驶收入：orders 表
         'driveIncome' => '0.00',
 
+        // A source-channel subtotal already included in driving income.
+        'trafficPromotionAmount' => '0.00',
+
         // 礼物收入：gift_orders 金币 / 10 * 60%
         'giftIncome' => '0.00',
 
@@ -115,6 +120,7 @@ if (empty($venueMap)) {
         'msg' => '无数据',
         'totalIncome' => '0.00',
         'totalDriveIncome' => '0.00',
+        'totalTrafficPromotionAmount' => '0.00',
         'totalGiftIncome' => '0.00',
         'rankType' => $rankType,
         'rankField' => $rankField,
@@ -160,21 +166,28 @@ foreach ($reservationRows as $row) {
 }
 
 // 批量查驾驶收入：orders 表
+$trafficOrderSql = incomeTrafficOrderSql();
 $paymentSql = "
-    SELECT reservation_id, COALESCE(SUM(payment_amount), 0) AS drive_income
-    FROM orders
+    SELECT reservation_id, COALESCE(SUM(payment_amount), 0) AS drive_income,
+           COALESCE(SUM(CASE WHEN o.status = '已完成' AND $trafficOrderSql
+                             THEN o.payment_amount ELSE 0 END), 0) AS traffic_amount
+    FROM orders o
     WHERE end_time >= ?
       AND end_time < ?
       AND pays_type != '能量'
     GROUP BY reservation_id
 ";
 $paymentRows = $database->query($paymentSql, [$date, $dateEnd]);
+if ($paymentRows === false) {
+    out_json(500, '业绩金额读取失败，请稍后重试');
+}
 
 foreach ($paymentRows as $row) {
     $rid = $row['reservation_id'];
     if (isset($venueMap[$rid])) {
         $driveIncome = (float)$row['drive_income'];
         $venueMap[$rid]['driveIncome'] = number_format($driveIncome, 2, '.', '');
+        $venueMap[$rid]['trafficPromotionAmount'] = number_format((float)$row['traffic_amount'], 2, '.', '');
     }
 }
 
@@ -202,6 +215,7 @@ foreach ($giftRows as $row) {
 $totalDriveIncome = 0.0;
 $totalGiftIncome = 0.0;
 $totalIncome = 0.0;
+$totalTrafficPromotionAmount = 0.0;
 
 foreach ($venueMap as $rid => $venue) {
     $driveIncome = (float)$venue['driveIncome'];
@@ -213,6 +227,7 @@ foreach ($venueMap as $rid => $venue) {
     $totalDriveIncome += $driveIncome;
     $totalGiftIncome += $giftIncome;
     $totalIncome += $totalPayment;
+    $totalTrafficPromotionAmount += (float)$venue['trafficPromotionAmount'];
 }
 
 // 转为数组并按指定排行方式排序
@@ -250,6 +265,7 @@ echo json_encode([
 
     // 新增：三种收入累计
     'totalDriveIncome' => number_format($totalDriveIncome, 2, '.', ''),
+    'totalTrafficPromotionAmount' => number_format($totalTrafficPromotionAmount, 2, '.', ''),
     'totalGiftIncome' => number_format($totalGiftIncome, 2, '.', ''),
     'rankTotal' => number_format($rankTotalMap[$rankType], 2, '.', ''),
 

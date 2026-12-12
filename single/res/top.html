@@ -224,7 +224,7 @@
 }
 
   </style>
-  <link rel="stylesheet" href="/res/top-ranking.css?v=20261014-style2">
+  <link rel="stylesheet" href="/res/top-ranking.css?v=20261210-traffic">
 </head>
 <body>
   <div class="container">
@@ -236,6 +236,7 @@
       <section class="ranking-summary" aria-label="业绩汇总">
         <div class="summary-item summary-primary"><div class="summary-label" id="summary-main-label">总收入</div><div class="summary-value" id="total-income">—</div></div>
         <div class="summary-item"><div class="summary-label">驾驶收入</div><div class="summary-value" id="total-drive-income">—</div></div>
+        <div class="summary-item" title="已完成非能量订单中，推广来源订单的实付金额；已包含在驾驶收入，不重复计入总收入"><div class="summary-label">推广流量金额</div><div class="summary-value" id="total-traffic-amount">—</div></div>
         <div class="summary-item"><div class="summary-label">礼物收入</div><div class="summary-value" id="total-gift-income">—</div></div>
         <div class="summary-item"><div class="summary-label">订单数</div><div class="summary-value" id="total-order-count">—</div></div>
       </section>
@@ -279,7 +280,7 @@
 
         </div>
       </div>
-      <div class="ranking-table-head" aria-hidden="true"><span>排名</span><span>场地</span><span>订单数</span><span>预约人数</span><span>驾驶收入</span><span>礼物收入</span><span>总收入</span><span></span></div>
+      <div class="ranking-table-head" aria-hidden="true"><span>排名</span><span>场地</span><span>订单数</span><span>预约人数</span><span>驾驶收入</span><span title="推广来源订单实付金额，已包含在驾驶收入">推广流量金额</span><span>礼物收入</span><span>总收入</span><span></span></div>
       <div id="ranking-feedback" role="status" aria-live="polite"></div>
       <div id="ranking-list" aria-label="场地业绩排名"></div>
     </div>
@@ -408,6 +409,7 @@ function updateDateTitle() {
       return {
         ...v,
         driveIncome: driveIncome.toFixed(2),
+        trafficPromotionAmount: toNumber(v.trafficPromotionAmount).toFixed(2),
         giftIncome: giftIncome.toFixed(2),
         totalPayment: totalPayment.toFixed(2)
       };
@@ -510,7 +512,7 @@ function loadRankingData(dateKey) {
   document.getElementById('ranking-list').setAttribute('aria-busy', 'true');
   document.getElementById('ranking-feedback').textContent = '正在加载业绩数据...';
   document.getElementById('ranking-list').replaceChildren();
-  ['total-income','total-drive-income','total-gift-income','total-order-count'].forEach(id => document.getElementById(id).textContent = '—');
+  ['total-income','total-drive-income','total-traffic-amount','total-gift-income','total-order-count'].forEach(id => document.getElementById(id).textContent = '—');
   document.getElementById('ranking-count').textContent = '加载中';
   document.getElementById('ranking-updated').textContent = '';
 
@@ -696,6 +698,7 @@ function loadRankingData(dateKey) {
       document.getElementById('summary-main-label').textContent = label;
       document.getElementById('total-income').textContent = formatMoney(total);
       document.getElementById('total-drive-income').textContent = formatMoney(list.reduce((s,v) => s + toNumber(v.driveIncome),0));
+      document.getElementById('total-traffic-amount').textContent = formatMoney(list.reduce((s,v) => s + toNumber(v.trafficPromotionAmount),0));
       document.getElementById('total-gift-income').textContent = formatMoney(list.reduce((s,v) => s + toNumber(v.giftIncome),0));
       document.getElementById('total-order-count').textContent = list.reduce((s,v) => s + toNumber(v.orderCount),0).toLocaleString('zh-CN');
       document.getElementById('ranking-count').textContent = selectedVenueId === 'all' ? `${list.length}个场地 · ${cfg.name}排行` : `已筛选1个场地 · ${cfg.name}排行`;
@@ -742,6 +745,7 @@ function loadRankingData(dateKey) {
           <div class="row-stat"><span class="mobile-label">订单数</span><strong>${toNumber(venue.orderCount).toLocaleString('zh-CN')}</strong></div>
           <div class="row-stat"><span class="mobile-label">预约人数</span><strong>${toNumber(venue.reservationCount).toLocaleString('zh-CN')}</strong></div>
           <div class="row-stat row-money ${driveClass}"><span class="mobile-label">驾驶收入</span><strong>${formatMoney(driveIncome)}</strong></div>
+          <div class="row-stat row-money row-traffic" title="推广来源订单实付金额，已包含在驾驶收入"><span class="mobile-label">推广流量金额</span><strong>${formatMoney(venue.trafficPromotionAmount)}</strong></div>
           <div class="row-stat row-money ${giftClass}"><span class="mobile-label">礼物收入</span><strong>${formatMoney(giftIncome)}</strong></div>
           <div class="row-stat row-money row-total ${totalClass}"><span class="mobile-label">总收入</span><strong>${formatMoney(totalIncome)}</strong></div>
           <i class="fas fa-chevron-right detail-arrow" aria-hidden="true"></i>

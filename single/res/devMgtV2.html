@@ -1586,7 +1586,8 @@ button.device-name {
 <link rel="stylesheet" href="xinghe-device-sync.css?v=20261117-target-uid">
 <script src="xinghe-device-migration.js?v=20261113" defer></script>
 <script src="xinghe-device-sync.js?v=20261117-target-uid" defer></script>
-</head> 
+<style>#deviceDebugLink[hidden]{display:none!important}#deviceDebugLink{text-decoration:none;display:inline-flex;align-items:center;gap:6px}</style>
+</head>
  
 <body> 
     <div class="container"> 
@@ -1977,6 +1978,7 @@ button.device-name {
         </div>
 
         <div class="device-control-footer">
+            <a id="deviceDebugLink" class="ghost-modal-btn" href="#" hidden><i class="fas fa-tools" aria-hidden="true"></i> 调试</a>
             <button type="button" class="ghost-modal-btn" onclick="closeDeviceControlModal()">关闭</button>
         </div>
     </div>
@@ -3301,6 +3303,9 @@ function openDeviceControlModal(button) {
         roomId,
         imageId
     };
+    const debugLink = document.getElementById('deviceDebugLink');
+    debugLink.hidden = !serialNumber;
+    debugLink.href = '/res/device_debug.html?serial_number=' + encodeURIComponent(serialNumber);
 
     document.getElementById('deviceControlModalTitle').textContent = `设备控制 - ${serialNumber || '-'}`;
     document.getElementById('deviceControlRoomId').value = roomId || '';

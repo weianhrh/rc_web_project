@@ -15,7 +15,7 @@ foreach (['image','reports','ai','manual','review','records'] as $key) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>统一审核工作台</title>
-  <link rel="stylesheet" href="/review/assets/rc-checkin.css?v=20261113-live1">
+  <link rel="stylesheet" href="/review/assets/rc-checkin.css?v=20261210-panel1">
   <style>
     :root{--blue:#2f7df6;--green:#19a974;--line:#dce4f0;--ink:#172033;--muted:#6d788c;--bar:58px}*{box-sizing:border-box}html,body{height:100%;margin:0;font-family:Inter,"PingFang SC","Microsoft YaHei",sans-serif;background:#eef3f9;color:var(--ink);overflow:hidden}
     .top{height:var(--bar);display:flex;align-items:center;padding:0 20px;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 2px 10px rgba(28,55,90,.05)}.logo{display:flex;align-items:center;gap:10px;white-space:nowrap}.logo-mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#2f7df6,#21a4ee);display:grid;place-items:center;color:#fff;font-weight:800}.logo-title{font-size:17px;font-weight:750}.top-hint{margin-left:18px;font-size:12px;color:#8792a4}.account{margin-left:auto;display:flex;align-items:center;gap:10px;white-space:nowrap}.who{font-size:13px;color:#68758a}.logout{height:34px;padding:0 12px;border:1px solid #dce4ef;border-radius:9px;background:#fff;color:#5b6678;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
@@ -43,7 +43,11 @@ foreach (['image','reports','ai','manual','review','records'] as $key) {
           <button class="panel-tab<?= $key === 'ai' ? ' active' : '' ?>" type="button" data-system="rc" data-module="<?= review_escape((string)$key) ?>"><?= review_escape((string)$module['label']) ?></button>
         <?php endforeach; ?>
       </nav>
-      <iframe id="rcFrame" title="RC和星河审核面板" src="<?= review_escape((string)$modules['ai']['rc']) ?>" allow="autoplay; clipboard-read; clipboard-write" referrerpolicy="same-origin"></iframe>
+      <div id="rcCheckinStatus" class="rc-checkin-status" role="status" hidden></div>
+      <div class="rc-checkin-pane">
+        <div id="rcCheckinHost" class="rc-checkin-host" aria-live="polite"></div>
+        <iframe id="rcFrame" title="RC和星河审核面板" src="<?= review_escape((string)$modules['ai']['rc']) ?>" allow="autoplay; clipboard-read; clipboard-write" referrerpolicy="same-origin"></iframe>
+      </div>
     </section>
     <section class="panel kwx" data-panel="kwx">
       <div class="panel-head"><div class="system-name"><span class="dot"></span><span>KWX · <b data-current-label="kwx">AI巡查</b></span></div><div class="panel-actions"><button class="small-btn" data-action="reload" data-system="kwx">刷新</button><button class="small-btn" data-action="open" data-system="kwx">新窗口</button></div></div>
@@ -56,8 +60,6 @@ foreach (['image','reports','ai','manual','review','records'] as $key) {
     </section>
   </main>
   <div class="notice" id="notice" role="status"></div>
-  <div id="rcCheckinHost"></div>
-  <div id="rcCheckinStatus" class="rc-checkin-status" role="status" hidden></div>
 
   <div id="pendingReviewDialog" class="pending-review-dialog" role="alertdialog" aria-modal="true" aria-labelledby="pendingReviewTitle" aria-describedby="pendingReviewMessage" hidden>
     <section class="pending-review-box">
@@ -162,7 +164,7 @@ foreach (['image','reports','ai','manual','review','records'] as $key) {
       }
     });
   </script>
-  <script src="/review/assets/pending-alert.js?v=20261113-checkin-live1"></script>
-  <script src="/review/assets/rc-checkin.js?v=20261113-live1"></script>
+  <script src="/review/assets/pending-alert.js?v=20261209-inline1"></script>
+  <script src="/review/assets/rc-checkin.js?v=20261210-panel1"></script>
 </body>
 </html>
