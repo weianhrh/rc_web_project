@@ -565,8 +565,8 @@ let venueFilterEventsBound = false;
     // 2 = 只看管理员
   async function resetUserPassword(uid, button) {
     if (button.disabled) return;
-    if (!confirm(`确认将用户 UID ${uid} 的密码恢复为默认密码 123456 吗？`)) return;
-    if (!confirm(`慎重操作！这是第二次确认。\n用户 UID：${uid}\n原密码将失效，新密码为：123456。\n仅unionid为NULL的用户可恢复。\n请确认用户身份，并提醒用户及时修改密码。\n确定继续恢复吗？`)) return;
+    if (!confirm(`确认重置用户 UID ${uid} 的密码并生成随机临时密码吗？`)) return;
+    if (!confirm(`慎重操作！这是第二次确认。\n用户 UID：${uid}\n原密码及旧登录会话将失效。\n随机临时密码仅在成功后显示一次。\n仅正常状态且unionid为NULL的用户可重置。\n请先核实用户身份，并安全告知新密码。\n确定继续吗？`)) return;
     button.disabled = true;
     try {
       const response = await fetch('/api/user/resetUserPassword.php', {
@@ -1009,7 +1009,7 @@ async function loadTableData(params = {}) {
 ${data.can_reset_password === true && Number(item.can_reset_password) === 1 ? `
 <div class="action-row action-row-full">
   <button class="action-btn btn-delete" onclick="resetUserPassword(${item.id}, this)">
-    <i class="fas fa-key"></i> 恢复默认密码
+    <i class="fas fa-key"></i> 重置临时密码
   </button>
 </div>
 ` : ''}

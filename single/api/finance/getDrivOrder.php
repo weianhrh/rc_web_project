@@ -1,5 +1,6 @@
 <?php 
 require_once '../Database.php';   // 确保路径正确 
+require_once __DIR__ . '/../orders/_external_driving_orders.php';
 //  api/finance/getDrivOrder.php
 header('Content-Type: application/json; charset=utf-8');
 // 创建数据库连接 
@@ -281,11 +282,23 @@ if (!in_array($role_id, [1, 2], true)) {
 $whereSql = " WHERE 1=1"; 
 $params = []; // 初始化参数数组 
  
-// 添加搜索条件 
-if (!empty($order_number)) { 
-    $whereSql .= " AND o.order_id   LIKE ?"; 
-    $params[] = "$order_number%"; 
-} 
+// 原始订单号同时匹配本平台和已接入平台，带前缀时按输入查询。
+$order_number = trim((string)$order_number);
+if ($order_number !== '') {
+    $orderNumbers = [$order_number];
+    if (strpos($order_number, ':') === false) {
+        foreach (array_keys(EXTERNAL_DRIVING_PLATFORMS) as $platform) {
+            $orderNumbers[] = $platform . ':' . $order_number;
+        }
+    }
+
+    $orderConditions = [];
+    foreach ($orderNumbers as $number) {
+        $orderConditions[] = "o.order_id LIKE ? ESCAPE '!'";
+        $params[] = strtr($number, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+    }
+    $whereSql .= ' AND (' . implode(' OR ', $orderConditions) . ')';
+}
  
 if (!empty($uid)) { 
     $whereSql .= " AND o.uid   = ?"; 
@@ -456,7 +469,7 @@ if (!empty($data)) {
 // 驾驶订单累计金额：
 // 1. 只有用户实际输入了筛选条件（用户ID / 订单号 / 场地）才统计、才允许前端显示；
 // 2. 只累计支付类型不是“能量”的驾驶订单。
-$hasExplicitSummaryFilter = !empty($order_number) || !empty($uid) || !empty($venue_id);
+$hasExplicitSummaryFilter = $order_number !== '' || !empty($uid) || !empty($venue_id);
 $totalPaymentAmount = null;
 
 if ($hasExplicitSummaryFilter) {

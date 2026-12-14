@@ -32,14 +32,19 @@ class Database {
         $this->connection->rollback();
     }
     public function getUserBySessionToken($token) {
-        $stmt = $this->prepare("SELECT * FROM admin_users WHERE session_token = ?");
+        $stmt = $this->prepare("SELECT * FROM admin_users WHERE session_token = ? AND (session_expires IS NULL OR session_expires > NOW())");
         $stmt->bind_param("s", $token);
         $stmt->execute();
         $result = $stmt->get_result();
         if ($row = $result->fetch_assoc()) {
+            if ($result->fetch_assoc()) return null;
             $row['default_venue_id'] = $row['venue_id'];
             $row['is_mcn'] = ($row['account_type'] ?? 'single') === 'mcn'
                 && (int)($row['mcn_id'] ?? 0) > 0;
+            if ($row['is_mcn']) {
+                $org = $this->query('SELECT status FROM mcn_organizations WHERE id = ? LIMIT 1', [$row['mcn_id']]);
+                if (!$org || (int)$org[0]['status'] !== 1) return null;
+            }
             $selectedVenueId = $_COOKIE['selected_venue_id'] ?? '';
 
             if ($row['is_mcn'] && ctype_digit((string)$selectedVenueId) && (int)$selectedVenueId > 0) {
