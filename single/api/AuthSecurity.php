@@ -196,9 +196,28 @@ function authSecurityAdminLogin($db,$input) {
         $dummy='$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
         $valid=password_verify($password,$user['password']??$dummy);
         if (!$user || !$valid || (int)$user['account_status']!==1) {$guard->finish($ticket,false);authSecurityLog('failure',$username);authSecurityAdminReply(false,'用户名或密码错误');return;}
-        $token=authSecurityToken();
-        $changed=authSecurityQuery($c,'UPDATE admin_users SET session_token=?,session_expires=DATE_ADD(NOW(),INTERVAL 30 DAY) WHERE id=? AND password=?',[$token,$user['id'],$user['password']],true);
-        if ($changed!==1) throw new RuntimeException('Concurrent admin change');
+        // Existing backend endpoints use one token per account. Keep it while any current session is valid.
+        $account = [$user['id'], $user['password']];
+        authSecurityQuery(
+            $c,
+            "UPDATE admin_users
+                SET session_token = CASE
+                        WHEN session_token IS NULL OR TRIM(session_token) = '' OR session_expires <= NOW()
+                        THEN ? ELSE session_token
+                    END,
+                    session_expires = GREATEST(COALESCE(session_expires, NOW()), DATE_ADD(NOW(), INTERVAL 30 DAY))
+              WHERE id = ? AND password = ?",
+            array_merge([authSecurityToken()], $account),
+            true
+        );
+        // Read the token selected by the atomic update, including concurrent or same-second logins.
+        $sessionRows = authSecurityQuery(
+            $c,
+            'SELECT session_token FROM admin_users WHERE id = ? AND password = ? AND session_expires > NOW()',
+            $account
+        );
+        $token = $sessionRows[0]['session_token'] ?? '';
+        if (!is_string($token) || trim($token) === '') throw new RuntimeException('Concurrent admin change');
         if (session_status()!==PHP_SESSION_ACTIVE) session_start();session_regenerate_id(true);$_SESSION['user_id']=$user['username'];
         $cookie=['expires'=>time()+2592000,'path'=>'/','secure'=>!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off','httponly'=>true,'samesite'=>'Lax'];
         setcookie('session_token',$token,$cookie);$cookie['httponly']=false;
