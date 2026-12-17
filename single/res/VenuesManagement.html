@@ -1759,53 +1759,23 @@ function openBanModal(venueId) {
 
     document.getElementById('banModal').style.display = 'block';
 }
-function openVoiceRoomBanModal(venueId) {
+function openVoiceRoomBanModal(venueId, title = '封禁语音房') {
+    const form = document.getElementById('voiceRoomBanForm');
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton.disabled) return;
+
+    const isClosing = title !== '封禁语音房';
+    const duration = document.getElementById('voiceRoomBanDuration');
+    const venueBanDuration = document.getElementById('banDuration');
+    duration.replaceChildren(...Array.from(venueBanDuration.options, option => option.cloneNode(true)));
+    duration.value = isClosing ? '600' : '86400';
+
     document.getElementById('voiceRoomBanVenueId').value = venueId;
-    document.getElementById('voiceRoomBanDuration').value = '86400';
+    document.getElementById('voiceRoomBanTitle').textContent = title;
     document.getElementById('voiceRoomBanReason').value = '直播内容存在违规，已关闭语音房功能';
+    submitButton.textContent = isClosing ? '确认关播并处罚' : '确认封禁语音房';
     document.getElementById('voiceRoomBanModal').style.display = 'block';
 }
-
-window.closeVoiceRoom = function (venueId, button) {
-    if (!confirm('确定要关闭该场地语音房吗？房间内用户将收到“因挂播,已被后台关播”的提示。')) {
-        return;
-    }
-
-    const originalText = button ? button.textContent : '关播';
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = '关播中...';
-    }
-
-    const formData = new FormData();
-    formData.append('action', 'close_voice_room');
-    formData.append('venue_id', venueId);
-
-    fetch('https://open.rcwulian.cn/api/venue/VenuesManagement.php', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.code === 0 || data.code === 200) {
-            alert(data.msg || '语音房已关播');
-            loadVenues();
-        } else {
-            alert(data.msg || '关播失败');
-        }
-    })
-    .catch(err => {
-        console.error('语音房关播失败:', err);
-        alert('关播请求异常，请检查网络或服务器日志');
-    })
-    .finally(() => {
-        if (button && document.body.contains(button)) {
-            button.disabled = false;
-            button.textContent = originalText;
-        }
-    });
-};
 
 window.setVoiceRoomUnban = function (venueId) {
     if (!confirm('确定要解除该场地语音房封禁吗？')) {
@@ -2140,7 +2110,7 @@ ${[1, 2].includes(Number(window.role)) ? `
 
 
         ${[1, 2].includes(Number(window.role)) && venue.venue_room_id
-            ? `<button class="voice-room-close-btn" onclick="closeVoiceRoom(${venue.id}, this)">违规关播</button>`
+            ? `<button class="voice-room-close-btn" onclick="openVoiceRoomBanModal(${venue.id}, '违规关播处罚')">违规关播</button>`
             : ''
         }
 
@@ -2669,16 +2639,16 @@ allVenues = venues.sort((a, b) => {
                 const duration = document.getElementById('voiceRoomBanDuration').value;
                 const reason = document.getElementById('voiceRoomBanReason').value.trim();
                 const submitBtn = this.querySelector('button[type="submit"]');
+                if (submitBtn.disabled) return;
+                const originalText = submitBtn.textContent;
             
                 if (!reason) {
                     alert('请填写语音房封禁原因');
                     return;
                 }
             
-                if (submitBtn) {
-                    submitBtn.disabled = true;
-                    submitBtn.textContent = '封禁中...';
-                }
+                submitBtn.disabled = true;
+                submitBtn.textContent = '提交中...';
             
                 const formData = new FormData();
                 formData.append('action', 'set_voice_room_ban');
@@ -2705,10 +2675,8 @@ allVenues = venues.sort((a, b) => {
                     alert('请求异常');
                 })
                 .finally(() => {
-                    if (submitBtn) {
-                        submitBtn.disabled = false;
-                        submitBtn.textContent = '确认封禁语音房';
-                    }
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = originalText;
                 });
             });
             const closeBtn = document.querySelector('.unban-modal-close');
@@ -2859,25 +2827,14 @@ allVenues = venues.sort((a, b) => {
         <span class="voice-room-ban-modal-close"
             style="position:absolute; top:14px; right:18px; font-size:24px; cursor:pointer;">&times;</span>
 
-        <div class="ban-modal-title">封禁语音房</div>
+        <div class="ban-modal-title" id="voiceRoomBanTitle">封禁语音房</div>
 
         <form id="voiceRoomBanForm">
             <input type="hidden" id="voiceRoomBanVenueId">
 
             <div class="ban-form-group">
-                <label for="voiceRoomBanDuration">封禁时长</label>
-                <select id="voiceRoomBanDuration" required>
-                    <option value="600">10分钟</option>
-                    <option value="1800">30分钟</option>
-                    <option value="3600">1小时</option>
-                    <option value="10800">3小时</option>
-                    <option value="86400" selected>一天</option>
-                    <option value="259200">三天</option>
-                    <option value="604800">一周</option>
-                    <option value="1296000">半个月</option>
-                    <option value="2592000">1月</option>
-                    <option value="31536000">1年</option>
-                </select>
+                <label for="voiceRoomBanDuration">处罚时长</label>
+                <select id="voiceRoomBanDuration" required></select>
             </div>
 
             <div class="ban-form-group">

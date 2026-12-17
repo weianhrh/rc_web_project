@@ -215,7 +215,11 @@ header('Content-Type: application/json; charset=utf-8');
 $method = $_SERVER['REQUEST_METHOD']; 
 if ($method === 'POST') { 
     // 获取 action 参数 
-    $action = $_POST['action'] ?? ''; 
+    $action = $_POST['action'] ?? '';
+    // 旧页面的“违规关播”请求同样走限时处罚。
+    if ($action === 'close_voice_room') {
+        $action = 'set_voice_room_ban';
+    } 
  
     // 场地置顶：复用 APP 的 pinned_at 微秒时间排序，仅管理员可操作。
     if ($action === 'set_venue_pin') {
@@ -655,7 +659,7 @@ elseif ($action === 'set_live_stream_flag') {
 
     $venue_id = intval($_POST['venue_id'] ?? 0);
     // 兼容现有前端参数名：1=管理员允许该场地主播开播，0=管理员关闭开播权限
-    $anchor_live_enabled = intval($_POST['show_live_stream'] ?? 0);
+    $showLiveStream = $_POST['show_live_stream'] ?? '';
 
     if (!in_array(intval($user['role_id'] ?? 0), [1, 2], true)) {
         echo json_encode(['code' => 403, 'msg' => '仅管理员可设置开播或关播'], JSON_UNESCAPED_UNICODE);
@@ -667,20 +671,24 @@ elseif ($action === 'set_live_stream_flag') {
         exit;
     }
 
-    if (!in_array($anchor_live_enabled, [0, 1], true)) {
+    if (!in_array($showLiveStream, ['0', '1'], true)) {
         echo json_encode(['code' => 2, 'msg' => '直播授权参数错误'], JSON_UNESCAPED_UNICODE);
         exit;
     }
 
+    $anchor_live_enabled = (int)$showLiveStream;
     $conn = $database->getConnection();
 
     try {
+        if (!$conn->begin_transaction()) {
+            throw new RuntimeException('无法开始直播授权事务');
+        }
         $stmt = $conn->prepare("
             SELECT id, venue_name, venue_room_id, is_live, venue_status_num,
                    is_voice_room_banned, anchor_live_enabled
             FROM venues
             WHERE id = ?
-            LIMIT 1
+            LIMIT 1 FOR UPDATE
         ");
         $stmt->bind_param('i', $venue_id);
         $stmt->execute();
@@ -692,6 +700,7 @@ elseif ($action === 'set_live_stream_flag') {
         }
 
         if ($anchor_live_enabled === 1 && intval($venue['is_voice_room_banned'] ?? 0) === 1) {
+            $conn->rollback();
             echo json_encode(['code' => 403, 'msg' => '该场地语音房已封禁，无法允许主播开播'], JSON_UNESCAPED_UNICODE);
             exit;
         }
@@ -784,8 +793,6 @@ elseif ($action === 'set_live_stream_flag') {
             }
         }
 
-        $conn->begin_transaction();
-
         if ($anchor_live_enabled === 1) {
             // 管理员“开播”只是开启主播开播权限，不代表主播已经在直播。
             $stmt = $conn->prepare("
@@ -862,7 +869,9 @@ elseif ($action === 'set_live_stream_flag') {
         }
         $stmt->close();
 
-        $conn->commit();
+        if (!$conn->commit()) {
+            throw new RuntimeException('提交直播授权失败');
+        }
 
         echo json_encode([
             'code' => 0,
@@ -1069,6 +1078,11 @@ elseif ($action === 'set_voice_room_scene_type') {
 }
 elseif ($action === 'set_voice_room_ban') {
 
+    if (!in_array((int)$role_id, [1, 2], true)) {
+        echo json_encode(['code' => 403, 'msg' => '仅管理员可封禁语音房'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     $venue_id = intval($_POST['venue_id'] ?? 0);
     $ban_duration = intval($_POST['ban_duration'] ?? 0);
     $ban_reason = trim($_POST['ban_reason'] ?? '');
@@ -1079,7 +1093,7 @@ elseif ($action === 'set_voice_room_ban') {
     }
 
     if ($ban_duration <= 0) {
-        echo json_encode(['code' => 2, 'msg' => '请选择封禁时长'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['code' => 2, 'msg' => '请选择处罚时长'], JSON_UNESCAPED_UNICODE);
         exit;
     }
 
@@ -1090,22 +1104,34 @@ elseif ($action === 'set_voice_room_ban') {
     $operator = intval($user['uid'] ?? 0);
 
     $conn = $database->getConnection();
-    $conn->begin_transaction();
-
     try {
-        // 1. 查询场地和房间号
+        if (!$conn->begin_transaction()) {
+            throw new RuntimeException('无法开始语音房封禁事务');
+        }
+        // 开播、封禁和解封按相同顺序锁定场地。
         $stmt = $conn->prepare("
-            SELECT id, venue_name, venue_room_id, is_voice_room_banned
+            SELECT venue_room_id
             FROM venues
             WHERE id = ?
-            LIMIT 1
+            LIMIT 1 FOR UPDATE
         ");
         $stmt->bind_param('i', $venue_id);
         $stmt->execute();
         $venue = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
 
         if (!$venue) {
             throw new Exception('场地不存在');
+        }
+
+        if ($database->query(
+            "UPDATE voice_room_ban_records
+             SET status = 2
+             WHERE venue_id = ? AND status = 1 AND ban_end_time <= NOW()",
+            [$venue_id],
+            true
+        ) === false) {
+            throw new RuntimeException('结束过期的语音房处罚失败');
         }
 
         // 2. 防止重复封禁
@@ -1115,45 +1141,65 @@ elseif ($action === 'set_voice_room_ban') {
             WHERE venue_id = ?
               AND status = 1
             ORDER BY id DESC
-            LIMIT 1
+            LIMIT 1 FOR UPDATE
         ");
         $stmt->bind_param('i', $venue_id);
         $stmt->execute();
         $activeBan = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
 
         if ($activeBan) {
-            throw new Exception('该语音房已处于封禁中');
+            $conn->commit();
+            echo json_encode(['code' => 409, 'msg' => '该语音房已处于封禁中'], JSON_UNESCAPED_UNICODE);
+            exit;
         }
 
-        // 3. 更新 venues 封禁状态
+        // 同时撤下直播展示，实时停播使用现有 ZEGO 信令。
         $stmt = $conn->prepare("
             UPDATE venues
-            SET is_voice_room_banned = 1
+            SET is_voice_room_banned = 1, is_live = 0, venue_status_num = 0,
+                is_recommend = 0, live_marked_at = NULL,
+                need_live_review = 0, live_review_priority = 0
             WHERE id = ?
             LIMIT 1
         ");
         $stmt->bind_param('i', $venue_id);
-        $stmt->execute();
+        if (!$stmt->execute()) {
+            throw new RuntimeException('设置语音房封禁失败');
+        }
+        $stmt->close();
 
         // 4. 写入封禁记录
         $sql = "
             INSERT INTO voice_room_ban_records
                 (venue_id, ban_duration, ban_start_time, ban_end_time, status, operator, ban_reason)
             VALUES
-                (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL {$ban_duration} SECOND), 1, ?, ?)
+                (?, ?, NOW(), TIMESTAMPADD(SECOND, ?, NOW()), 1, ?, ?)
         ";
         $stmt = $conn->prepare($sql);
-        $stmt->bind_param('iiis', $venue_id, $ban_duration, $operator, $ban_reason);
-        $stmt->execute();
+        $stmt->bind_param('iiiis', $venue_id, $ban_duration, $ban_duration, $operator, $ban_reason);
+        if (!$stmt->execute()) {
+            throw new RuntimeException('写入语音房处罚记录失败');
+        }
+        $recordId = $stmt->insert_id;
+        $stmt->close();
 
-        $recordId = $conn->insert_id;
+        if (!$conn->commit()) {
+            throw new RuntimeException('提交语音房处罚失败');
+        }
+    } catch (Throwable $e) {
+        $conn->rollback();
+        echo json_encode(['code' => 500, 'msg' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
 
-        $conn->commit();
-        $cacheResult = removeVenueFromUserVenueListCaches($venue_id);
-        // 5. 提交成功后再发 ZEGO 自定义信令
-        $roomId = trim((string)($venue['venue_room_id'] ?? ''));
-        $sendResult = null;
+    $cacheResult = removeVenueFromUserVenueListCaches($venue_id);
+    // 5. 提交成功后再发 ZEGO 自定义信令
+    $roomId = trim((string)($venue['venue_room_id'] ?? ''));
+    $sendResult = null;
+    $signalSent = false;
 
+    try {
         if ($roomId !== '') {
             $sendUrl = 'https://open.rcwulian.cn/api/devMgr/send_voice_room_ban_message.php';
 
@@ -1177,209 +1223,57 @@ elseif ($action === 'set_voice_room_ban') {
 
             $sendRaw = curl_exec($ch);
             $sendErr = curl_error($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
 
+            $response = json_decode((string)$sendRaw, true);
+            $signalSent = $sendErr === '' && $httpCode === 200 &&
+                is_array($response) && (int)($response['code'] ?? -1) === 0;
             $sendResult = [
                 'raw' => $sendRaw,
                 'error' => $sendErr
             ];
         }
-
-        echo json_encode([
-            'code' => 0,
-            'msg' => '语音房已封禁',
-            'data' => [
-                'record_id' => $recordId,
-                'venue_id' => $venue_id,
-                'room_id' => $roomId,
-                'ban_duration' => $ban_duration,
-                'ban_reason' => $ban_reason,
-                'send_result' => $sendResult,
-                'cache_result' => $cacheResult,
-            ]
-        ], JSON_UNESCAPED_UNICODE);
-
-    } catch (Exception $e) {
-        $conn->rollback();
-
-        echo json_encode([
-            'code' => 500,
-            'msg' => $e->getMessage()
-        ], JSON_UNESCAPED_UNICODE);
-    }
-
-    exit;
-}
-elseif ($action === 'close_voice_room') {
-
-    $venue_id = intval($_POST['venue_id'] ?? 0);
-
-    if ($venue_id <= 0) {
-        echo json_encode([
-            'code' => 1,
-            'msg' => '场地ID无效'
-        ], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    // 建议只允许超级管理员和管理员操作
-    if (!in_array(intval($user['role_id'] ?? 0), [1, 2], true)) {
-        echo json_encode([
-            'code' => 403,
-            'msg' => '权限不足'
-        ], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    $conn = $database->getConnection();
-
-    try {
-        // 1. 查询场地对应的语音房 room_id
-        $stmt = $conn->prepare("
-            SELECT id, venue_name, venue_room_id, is_live, venue_status_num
-            FROM venues
-            WHERE id = ?
-            LIMIT 1
-        ");
-        $stmt->bind_param('i', $venue_id);
-        $stmt->execute();
-
-        $venue = $stmt->get_result()->fetch_assoc();
-        $stmt->close();
-
-        if (!$venue) {
-            throw new Exception('场地不存在');
-        }
-
-        $roomId = trim((string)($venue['venue_room_id'] ?? ''));
-
-        if ($roomId === '') {
-            throw new Exception('该场地未配置语音房room_id');
-        }
-
-        /*
-         * 2. 发送关播信令
-         *
-         * 当前Android只识别：
-         * VOICE_ROOM_BAN#1#原因
-         *
-         * send_voice_room_close_message.php 会负责拼接这个格式，
-         * 这里传 ban_reason=房间存在违规，已关闭。
-         */
-        $sendUrl = 'https://open.rcwulian.cn/api/devMgr/send_voice_room_close_message.php';
-
-        $payload = json_encode([
-            'room_id' => $roomId,
-            'ban_reason' => '房间存在违规，已关闭',
-            'from_user_id' => 'server_bot_1'
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-        $ch = curl_init();
-
-        curl_setopt_array($ch, [
-            CURLOPT_URL => $sendUrl,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $payload,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 10,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json'
-            ],
-        ]);
-
-        $sendRaw = curl_exec($ch);
-        $sendError = curl_error($ch);
-        $sendHttpCode = intval(curl_getinfo($ch, CURLINFO_HTTP_CODE));
-
-        curl_close($ch);
-
-        if ($sendError !== '') {
-            throw new Exception('发送关播信令失败：' . $sendError);
-        }
-
-        if ($sendHttpCode !== 200) {
-            throw new Exception(
-                '关播接口HTTP状态异常：' . $sendHttpCode .
-                '，响应：' . $sendRaw
-            );
-        }
-
-        $sendJson = json_decode((string)$sendRaw, true);
-
-        if (!is_array($sendJson)) {
-            throw new Exception('关播接口返回的不是合法JSON：' . $sendRaw);
-        }
-
-        if (intval($sendJson['code'] ?? -1) !== 0) {
-            throw new Exception(
-                '关播信令发送失败：' .
-                ($sendJson['msg'] ?? '未知错误')
-            );
-        }
-
-        /*
-         * 3. 信令发送成功后更新MySQL直播状态。
-         * 注意：这里不修改 is_voice_room_banned。
-         */
-        $stmt = $conn->prepare("
-            UPDATE venues
-            SET is_live = 0,
-                venue_status_num = 0
-            WHERE id = ?
-            LIMIT 1
-        ");
-        $stmt->bind_param('i', $venue_id);
-
-        if (!$stmt->execute()) {
-            throw new Exception('更新场地直播状态失败');
-        }
-
-        $stmt->close();
-
-        // 4. 删除Redis DB7的房间在线缓存
-        if (!class_exists('Redis')) {
-            throw new Exception('关播信令已发送，但服务器未安装Redis扩展');
-        }
-
-        $redis = new Redis();
-
-        if (!@$redis->connect('127.0.0.1', 6379, 1.5)) {
-            throw new Exception('关播信令已发送，但Redis连接失败');
-        }
-
-        $redis->select(7);
-
-        $redisKey = 'zego_room_alive_' . $roomId;
-        $deleteCount = intval($redis->del($redisKey));
-
-        $redis->close();
-
-        echo json_encode([
-            'code' => 0,
-            'msg' => '语音房已关播',
-            'data' => [
-                'venue_id' => $venue_id,
-                'room_id' => $roomId,
-                'is_voice_room_banned' => 0,
-                'is_live' => 0,
-                'venue_status_num' => 0,
-                'redis_key' => $redisKey,
-                'redis_delete_count' => $deleteCount,
-                'send_result' => $sendJson
-            ]
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
     } catch (Throwable $e) {
-        echo json_encode([
-            'code' => 500,
-            'msg' => $e->getMessage()
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $sendResult = ['error' => $e->getMessage()];
     }
+
+    if ($signalSent && class_exists('Redis')) {
+        try {
+            $redis = new Redis();
+            if (@$redis->connect('127.0.0.1', 6379, 1.5)) {
+                if ($redis->select(7)) {
+                    $redis->del('zego_room_alive_' . $roomId);
+                }
+                $redis->close();
+            }
+        } catch (Throwable $e) {
+            error_log('语音房关播后清理在线缓存失败：' . $e->getMessage());
+        }
+    }
+
+    echo json_encode([
+        'code' => 0,
+        'msg' => $signalSent ? '语音房已封禁' : '语音房已封禁，实时关播通知未送出',
+        'data' => [
+            'record_id' => $recordId,
+            'venue_id' => $venue_id,
+            'room_id' => $roomId,
+            'ban_duration' => $ban_duration,
+            'ban_reason' => $ban_reason,
+            'send_result' => $sendResult,
+            'cache_result' => $cacheResult,
+        ]
+    ], JSON_UNESCAPED_UNICODE);
 
     exit;
 }
 elseif ($action === 'set_voice_room_unban') {
+
+    if (!in_array((int)$role_id, [1, 2], true)) {
+        echo json_encode(['code' => 403, 'msg' => '仅管理员可解除语音房封禁'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
 
     $venue_id = intval($_POST['venue_id'] ?? 0);
 
@@ -1389,9 +1283,16 @@ elseif ($action === 'set_voice_room_unban') {
     }
 
     $conn = $database->getConnection();
-    $conn->begin_transaction();
 
     try {
+        if (!$conn->begin_transaction()) {
+            throw new RuntimeException('无法开始语音房解封事务');
+        }
+        $venue = $database->query("SELECT id FROM venues WHERE id = ? LIMIT 1 FOR UPDATE", [$venue_id]);
+        if (!$venue) {
+            throw new RuntimeException($venue === false ? '查询场地失败' : '场地不存在');
+        }
+
         // 1. 结束当前进行中的语音房封禁记录
         $stmt = $conn->prepare("
             UPDATE voice_room_ban_records
@@ -1401,7 +1302,10 @@ elseif ($action === 'set_voice_room_unban') {
               AND status = 1
         ");
         $stmt->bind_param('i', $venue_id);
-        $stmt->execute();
+        if (!$stmt->execute()) {
+            throw new RuntimeException('结束语音房处罚记录失败');
+        }
+        $stmt->close();
 
         // 2. 恢复 venues 状态
         $stmt = $conn->prepare("
@@ -1411,9 +1315,14 @@ elseif ($action === 'set_voice_room_unban') {
             LIMIT 1
         ");
         $stmt->bind_param('i', $venue_id);
-        $stmt->execute();
+        if (!$stmt->execute()) {
+            throw new RuntimeException('恢复语音房状态失败');
+        }
+        $stmt->close();
 
-        $conn->commit();
+        if (!$conn->commit()) {
+            throw new RuntimeException('提交语音房解封失败');
+        }
 
         echo json_encode([
             'code' => 0,

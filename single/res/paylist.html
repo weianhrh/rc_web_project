@@ -204,6 +204,10 @@ function formatVenueName(record) {
     const venueName = record.venue_name || '-';
     const venueId = record.venue_id || '-';
     const venueLevel = formatVenueLevel(record.venue_level);
+    const snapshot = (record.remarks || '').match(/提现评级快照：场地评级=([SABCD])级(?:，|$)/);
+    if (snapshot && formatVenueLevel(snapshot[1]) !== venueLevel) {
+        return `${venueName}（本笔按${formatVenueLevel(snapshot[1])}结算，当前${venueLevel}，ID:${venueId}）`;
+    }
     return `${venueName}（${venueLevel}，ID:${venueId}）`;
 }
 

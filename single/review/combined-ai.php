@@ -55,7 +55,7 @@ header('Cache-Control: no-store');
     <h2 id="banTitle" tabindex="-1">封禁设备</h2>
     <p id="banTarget"></p>
     <label for="banDuration">封禁时长</label>
-    <select id="banDuration"><option value="30">30分钟</option><option value="60">1小时</option></select>
+    <select id="banDuration"><option value="30">30分钟</option><option value="60">1小时</option><option value="180">3小时</option></select>
     <label for="banReason">封禁原因</label>
     <textarea id="banReason" rows="3" maxlength="1000" required></textarea>
     <div class="ai-actions"><button type="button" id="cancelBan" class="secondary">取消</button><button type="submit" id="confirmBan">确认封禁</button></div>
