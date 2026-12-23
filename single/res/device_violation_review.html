@@ -404,6 +404,7 @@
       }
     }
   </style>
+<script src="/res/page-render-safety.js?v=20261223"></script>
 </head>
 <body>
   <div class="page">
@@ -578,7 +579,7 @@
     function openImgModal(url) {
       const modal = document.getElementById('imgModal');
       const img = document.getElementById('imgModalInner');
-      img.src = url;
+      img.src = RcSafeUI.image(url);
       modal.classList.add('show');
     }
 
@@ -683,24 +684,24 @@
       }
     }
 
-    function buildCard(item) {
+    function buildCard(item, index) {
       const disabled = item.review_status === 'banned' ? 'disabled' : '';
       const btnText = item.review_status === 'banned' ? '已追封' : '追封';
-
+      const image = RcSafeUI.image(item.display_image_url || item.image_url || '');
+      const fallback = RcSafeUI.image(item.image_url || '');
       return `
         <div class="card" data-archive-key="${escapeAttr(item.archive_key || '')}">
-          <div class="img-wrap" onclick="openImgModal('${item.display_image_url || ''}')">
-            <img src="${item.display_image_url || ''}" alt="违规图" loading="lazy" onerror="this.src='${item.image_url || ''}'">
+          <div class="img-wrap" data-url="${RcSafeUI.text(image)}" onclick="openImgModal(this.dataset.url)">
+            <img src="${RcSafeUI.text(image)}" data-fallback="${RcSafeUI.text(fallback)}" alt="违规图" loading="lazy" onerror="this.onerror=null;if(this.dataset.fallback)this.src=this.dataset.fallback">
             <div class="tag-row">
-              <span class="tag ${tagClass(item.display_status)}">${item.display_status}</span>
+              <span class="tag ${tagClass(item.display_status)}">${RcSafeUI.text(item.display_status)}</span>
               ${item.is_append_processed == 1 ? `<span class="tag banned">已追加处理</span>` : ``}
             </div>
             <div class="time-bar">
-              <div>抓取时间：${item.grab_time || '-'}</div>
-              <div>展示时间：${item.display_time || '-'}</div>
+              <div>抓取时间：${RcSafeUI.text(item.grab_time || '-')}</div>
+              <div>展示时间：${RcSafeUI.text(item.display_time || '-')}</div>
             </div>
           </div>
-
           <div class="card-body">
             <div class="review-select-line">
               <label>
@@ -711,25 +712,21 @@
               </label>
               <span class="keep-text">取消=保留</span>
             </div>
-            <div class="meta-line"><span class="meta-label">场地：</span>${item.venue_name || '-'}</div>
-            <div class="meta-line"><span class="meta-label">设备：</span>${item.device_name || item.image_device_serial || '-'}</div>
-            <div class="meta-line">
-              <span class="meta-label">风险等级：</span>
-              <span class="${riskClass(item.risk_level)}">${item.risk_level_text || '-'}</span>
+            <div class="meta-line"><span class="meta-label">场地：</span>${RcSafeUI.text(item.venue_name || '-')}</div>
+            <div class="meta-line"><span class="meta-label">设备：</span>${RcSafeUI.text(item.device_name || item.image_device_serial || '-')}</div>
+            <div class="meta-line"><span class="meta-label">风险等级：</span>
+              <span class="${riskClass(item.risk_level)}">${RcSafeUI.text(item.risk_level_text || '-')}</span>
             </div>
-
             <div class="reason-box">
-              <div><strong>原因：</strong>${item.reason || '-'}</div>
-              ${item.ban_reason ? `<div style="margin-top:6px;"><strong>封禁原因：</strong>${item.ban_reason}</div>` : ``}
+              <div><strong>原因：</strong>${RcSafeUI.text(item.reason || '-')}</div>
+              ${item.ban_reason ? `<div style="margin-top:6px;"><strong>封禁原因：</strong>${RcSafeUI.text(item.ban_reason)}</div>` : ``}
             </div>
-
             <div class="append-bar">
-              <button class="append-btn" ${disabled}
-                onclick='openAppendBan(${JSON.stringify(item)})'>${btnText}</button>
+              <button class="append-btn" ${disabled} data-index="${index}"
+                onclick="openAppendBan(currentList[Number(this.dataset.index)])">${btnText}</button>
             </div>
           </div>
-        </div>
-      `;
+        </div>`;
     }
 
     async function loadList() {
@@ -751,7 +748,7 @@
         const json = await res.json();
 
         if (!json.success) {
-          box.innerHTML = `<div class="empty">${json.message || '加载失败'}</div>`;
+          box.innerHTML = `<div class="empty">${RcSafeUI.text(json.message || '加载失败')}</div>`;
           document.getElementById('summaryText').innerText = '加载失败';
           document.getElementById('paginationBox').style.display = 'none';
           updateCheckedInfo();
@@ -773,7 +770,7 @@
         box.innerHTML = currentList.map(buildCard).join('');
         updateCheckedInfo();
       } catch (e) {
-        box.innerHTML = `<div class="empty">请求异常：${e}</div>`;
+        box.innerHTML = `<div class="empty">请求异常：${RcSafeUI.text(e)}</div>`;
         document.getElementById('summaryText').innerText = '请求异常';
         document.getElementById('paginationBox').style.display = 'none';
       }

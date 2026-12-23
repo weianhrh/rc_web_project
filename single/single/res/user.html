@@ -202,6 +202,7 @@
 }
 
     </style>
+<script src="/res/page-render-safety.js?v=20261223"></script>
 </head>
 <body>
 
@@ -243,12 +244,12 @@
 
                             userItem.innerHTML = `
                                 <div class="user-info">
-                                    <img src="${user.avatar}" alt="User Image">
+                                    <img src="${RcSafeUI.text(RcSafeUI.image(user.avatar) || 'https://rcwulian.cn/img/logo.png')}" alt="User Image" onerror="this.onerror=null;this.src='https://rcwulian.cn/img/logo.png'">
                                     <div class="user-details">
                                         <div class="user-id">用户ID: ${user.id}</div>
-                                        <div class="user-nickname">昵称: ${user.username}</div>
-                                        <div class="user-nickname">能量: ${user.energy ?? '0.00'}</div>
-                                        <div class="user-registered">登录时间: ${user.jointime ?? '-'}</div>
+                                        <div class="user-nickname">昵称: ${RcSafeUI.text(user.username)}</div>
+                                        <div class="user-nickname">能量: ${RcSafeUI.text(user.energy ?? '0.00')}</div>
+                                        <div class="user-registered">登录时间: ${RcSafeUI.text(user.jointime ?? '-')}</div>
 
                                     </div>
                                 </div>

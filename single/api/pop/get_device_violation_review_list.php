@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/ReviewOperatorAuth.php';
+reviewRequireOperator('GET', __FILE__);
 require_once '../Database.php';
 
 header('Content-Type: application/json; charset=utf-8');

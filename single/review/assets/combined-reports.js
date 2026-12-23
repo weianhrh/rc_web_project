@@ -91,6 +91,10 @@
     } catch (error) { s.records = []; s.error = true; s.status = error.message || '加载失败'; }
     s.loading = false;
     render();
+    // 通知工作台刷新该来源角标；处理记录页不触发。
+    if (!history && window.parent !== window) {
+      window.parent.postMessage({type: 'review-report-count-refresh', platform: p}, location.origin);
+    }
   }
   async function reload() {
     if (loading) return;

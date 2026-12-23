@@ -277,6 +277,7 @@
     }
 
     </style> 
+<script src="/res/page-render-safety.js?v=20261223"></script>
 </head> 
  
 <body> 
@@ -363,13 +364,13 @@
                         data.data.forEach(item   => { 
                             const userHTML = ` 
                                 <div class="user-card"> 
-                                    <img class="user-img" src="${item.avatar}" onerror="this.src='default-avatar.png'">  
+                                    <img class="user-img" src="${RcSafeUI.text(RcSafeUI.image(item.avatar) || 'https://rcwulian.cn/img/logo.png')}" onerror="this.onerror=null;this.src='https://rcwulian.cn/img/logo.png'">  
                                     <div class="user-info"> 
-                                        <span class="user-name">${item.username}</span>  
+                                        <span class="user-name">${RcSafeUI.text(item.username)}</span>  
                                         <span>ID: ${item.id}</span>  
-                                        <span>手机号: ${item.phone || '未设置'}</span> 
-                                        <span>用户余额: ¥${item.wallet || '0.00'}</span>  
-                                        <span>加入时间: ${item.jointime}</span>  
+                                        <span>手机号: ${RcSafeUI.text(item.phone || '未设置')}</span> 
+                                        <span>用户余额: ¥${RcSafeUI.text(item.wallet || '0.00')}</span>  
+                                        <span>加入时间: ${RcSafeUI.text(item.jointime)}</span>  
                                     </div> 
                                     <button class="recharge-btn" onclick="rechargeUser(${item.id})">  
                                         <i class="fas fa-coins"></i> 充值 

@@ -2,6 +2,9 @@
 require_once '../Database.php';
 
 header('Content-Type: application/json; charset=utf-8');
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['count_only'] ?? '') === '1') {
+    header('Cache-Control: private, no-store');
+}
 
 $database = new Database();
 $connection = $database->getConnection();
@@ -84,6 +87,54 @@ function normalize_device_report_row($row)
     $row['reporter_uid'] = $row['reporter_uid'] ?? '';
     $row['reporter_name'] = $row['reporter_name'] ?? '';
     return $row;
+}
+
+
+// 审核工作台角标：只统计当前待处理列表，不返回投诉正文或图片。
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['count_only'] ?? '') === '1') {
+    if (!is_admin_role($role_id)) {
+        json_out(1008, '无权查询投诉统计');
+    }
+
+    try {
+        $sql = "
+            SELECT (
+                SELECT COUNT(*)
+                FROM Reports r
+                JOIN vehicles v ON r.device_id = v.serial_number
+                WHERE r.status IN ('未处理', '处理中')
+            ) + (
+                SELECT COUNT(*)
+                FROM voice_reports vr
+                LEFT JOIN venues vv
+                    ON vr.report_type = 0 AND CAST(vr.handler_uid AS UNSIGNED) = vv.id
+                LEFT JOIN users ru
+                    ON CAST(vr.reporter_uid AS UNSIGNED) = ru.uid
+                LEFT JOIN users uu
+                    ON vr.report_type = 1 AND CAST(vr.handler_uid AS UNSIGNED) = uu.uid
+                WHERE vr.status IN ('未处理', '处理中')
+            ) AS pending_count
+        ";
+        $result = $connection->query($sql);
+        if (!$result) {
+            throw new Exception('Pending report count query failed: ' . $connection->error);
+        }
+        $row = $result->fetch_assoc();
+        $result->free();
+        if (!isset($row['pending_count'])) {
+            throw new Exception('Pending report count result missing');
+        }
+        echo json_encode([
+            'code' => 0,
+            'msg' => '获取待处理投诉数量成功',
+            'count' => (int)$row['pending_count'],
+            'data' => []
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Throwable $e) {
+        error_log('Pending report count error: ' . $e->getMessage());
+        json_out(1003, '数据库错误，请稍后重试');
+    }
 }
 
 // ------------------------------

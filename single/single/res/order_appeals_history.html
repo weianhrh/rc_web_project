@@ -102,6 +102,7 @@
 }
 
   </style>
+<script src="/res/page-render-safety.js?v=20261223"></script>
 </head>
 <body>
   <div class="container">
@@ -152,7 +153,7 @@
         state.raw = (json.data || []).sort((a,b)=> new Date(b.handled_at||0) - new Date(a.handled_at||0));
         applyFilters(true);
       } catch (e) {
-        listEl.innerHTML = `<div class="error">加载失败：${e.message}</div>`;
+        listEl.innerHTML = `<div class="error">加载失败：${RcSafeUI.text(e.message)}</div>`;
       }
     }
 
@@ -221,7 +222,7 @@
     function badge(status_text) {
       const ok = status_text === '已处理';
       const cls = ok ? 'ok' : 'reject';
-      return `<span class="badge ${cls}">${status_text}</span>`;
+      return `<span class="badge ${cls}">${RcSafeUI.text(status_text)}</span>`;
     }
 
     function fmtTime(s){
@@ -239,10 +240,10 @@
           <div>
             <div class="row" style="justify-content:space-between;align-items:center">
               <div class="row">
-                <div class="kv"><span class="k">订单</span><span class="v">${x.order_id}</span></div>
-                <div class="kv"><span class="k">用户</span><span class="v">${x.user_id}</span></div>
-                <div class="kv"><span class="k">处理人</span><span class="v">${x.handler_uid ?? '-'}</span></div>
-                <div class="kv"><span class="k">处理时间</span><span class="v">${fmtTime(x.handled_at)}</span></div>
+                <div class="kv"><span class="k">订单</span><span class="v">${RcSafeUI.text(x.order_id)}</span></div>
+                <div class="kv"><span class="k">用户</span><span class="v">${RcSafeUI.text(x.user_id)}</span></div>
+                <div class="kv"><span class="k">处理人</span><span class="v">${RcSafeUI.text(x.handler_uid ?? '-')}</span></div>
+                <div class="kv"><span class="k">处理时间</span><span class="v">${RcSafeUI.text(fmtTime(x.handled_at))}</span></div>
               </div>
             </div>
             <div class="row">
@@ -251,13 +252,13 @@
           </div>
           <div class="actions">
             <button class="btn link js-toggle">详情</button>
-            <button class="btn link" onclick="navigator.clipboard.writeText('${x.order_id||''}').then(()=>alert('已复制订单号'));">复制订单号</button>
+            <button class="btn link" data-copy-order="${RcSafeUI.text(x.order_id||'')}" onclick="navigator.clipboard.writeText(this.dataset.copyOrder).then(()=>alert('已复制订单号'));">复制订单号</button>
           </div>
           <div class="details">
             <div class="muted">申诉原因（reason）</div>
-            <pre>${(x.reason||'').trim()||'无'}</pre>
+            <pre>${RcSafeUI.text((x.reason||'').trim()||'无')}</pre>
             <div class="muted">处理结果（result）</div>
-            <pre>${(x.result||'').trim()||'无'}</pre>
+            <pre>${RcSafeUI.text((x.result||'').trim()||'无')}</pre>
           </div>
         </div>
       `;

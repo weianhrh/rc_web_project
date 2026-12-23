@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/_platform.php';
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') platform_fail('不支持的请求方法', 405);
-platform_authorize(true);
+$uploadReviewer = platform_authorize(true);
 $source = platform_source();
 $file = $_FILES['file'] ?? null;
 if (!$file || $file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) platform_fail('请选择有效图片');
@@ -18,6 +18,10 @@ if ($action !== '') {
     if ($action !== 'update_venue_pictrue' || !ctype_digit((string)($_POST['venue_id'] ?? '')) || (int)$_POST['venue_id'] <= 0) platform_fail('无效的图片审核操作');
     $fields['action'] = $action;
     $fields['venue_id'] = (string)(int)$_POST['venue_id'];
+    if ($source === 'rc') {
+        platform_rc_admin($uploadReviewer);
+        $fields['session_token'] = (string)($_COOKIE['session_token'] ?? '');
+    }
 }
 $url = $source === 'rc' ? 'https://rcwulian.cn/app/img/userimg/upload_profile.php' : 'https://sxzjjx.cn/app/img/userimg/upload_profile.php';
 $curl = curl_init($url);

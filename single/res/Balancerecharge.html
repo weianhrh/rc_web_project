@@ -470,6 +470,7 @@ body{
   cursor:pointer;
 }
   </style>
+<script src="/res/page-render-safety.js?v=20261223"></script>
 </head>
 
 <body>
@@ -755,7 +756,7 @@ function buildVenueOptions(selectedId = '') {
   let html = '<option value="">请选择场地</option>';
   venueList.forEach(venue => {
     const selected = String(venue.id) === String(selectedId) ? 'selected' : '';
-    html += `<option value="${venue.id}" ${selected}>${venue.id} - ${venue.venue_name}</option>`;
+    html += `<option value="${RcSafeUI.text(venue.id)}" ${selected}>${RcSafeUI.text(venue.id)} - ${RcSafeUI.text(venue.venue_name)}</option>`;
   });
   return html;
 }
@@ -940,11 +941,11 @@ async function loadTableData(params = {}) {
             const invitation = item.invitation_code || '未设置';
             const hasActiveInvitation = invitation !== '未设置' && invitation !== '0000';
 
-            const safeUsername = escapeUserNickname(item.username || '');
+            const safeUsername = RcSafeUI.text(item.username || '');
 
             const userHTML = `
               <div class="user-card">
-                <img class="user-img" src="${item.avatar}" onerror="this.src='default-avatar.png'">
+                <img class="user-img" src="${RcSafeUI.text(RcSafeUI.image(item.avatar) || 'https://rcwulian.cn/img/logo.png')}" onerror="this.onerror=null;this.src='https://rcwulian.cn/img/logo.png'">
 
                 <div class="user-info">
                     <span class="user-name">
@@ -958,14 +959,14 @@ async function loadTableData(params = {}) {
                       ${isDeleted ? '<span class="badge-deleted">已注销</span>' : ''}
                     </span>
                   <span>ID: ${item.id}</span>
-                  <span>手机号: ${item.phone || '未设置'}</span>
-                  <span>邀请码: ${invitation}</span>
-                  <span>分配场地: ${getVenueName(item.streamer_venue)}</span>
-                  <span>注册方式: ${registerWay}</span>
-                  <span>用户余额: ¥${item.wallet || '0.00'}</span>
-                  <span>用户金币: $${item.gold_balance || '0.00'}</span>
-                  <span class="user-time">首次注册时间: ${item.created_at || '-'}</span>
-                  <span class="user-time">最后登录时间: ${item.jointime || '-'}</span>
+                  <span>手机号: ${RcSafeUI.text(item.phone || '未设置')}</span>
+                  <span>邀请码: ${RcSafeUI.text(invitation)}</span>
+                  <span>分配场地: ${RcSafeUI.text(getVenueName(item.streamer_venue))}</span>
+                  <span>注册方式: ${RcSafeUI.text(registerWay)}</span>
+                  <span>用户余额: ¥${RcSafeUI.text(item.wallet || '0.00')}</span>
+                  <span>用户金币: $${RcSafeUI.text(item.gold_balance || '0.00')}</span>
+                  <span class="user-time">首次注册时间: ${RcSafeUI.text(item.created_at || '-')}</span>
+                  <span class="user-time">最后登录时间: ${RcSafeUI.text(item.jointime || '-')}</span>
                   ${data.can_view_login_ip ? `<span class="user-time">首次注册IP: ${/^[0-9a-f:.]+$/i.test(item.register_ip || '') ? item.register_ip : '未记录'}</span><span class="user-time">最后登录IP: ${/^[0-9a-f:.]+$/i.test(item.last_login_ip || '') ? item.last_login_ip : '未记录'}</span>` : ''}
                 </div>
 

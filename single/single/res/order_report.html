@@ -174,6 +174,7 @@ body {
 
 
   </style>
+<script src="/res/page-render-safety.js?v=20261223"></script>
 </head>
 
 <body>
@@ -203,6 +204,14 @@ body {
       }
     }
 
+    function appealImageUrl(value) {
+      const raw = String(value == null ? '' : value).trim();
+      if (!raw) return '';
+      if (/^(?:https?:|data:|\/\/)/i.test(raw)) return RcSafeUI.image(raw);
+      if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return '';
+      return RcSafeUI.image('https://ruoche.oss-cn-beijing.aliyuncs.com/' + raw.replace(/^\/+/, ''));
+    }
+
     async function loadAppeals() {
       const res = await fetch('/api/orders/get_appeals.php');
       const data = await res.json();
@@ -216,19 +225,20 @@ body {
       data.data.forEach(item => {
         const div = document.createElement('div');
         div.className = 'appeal-item';
+        const imageUrl = appealImageUrl(item.image_url);
         div.innerHTML = `
-          <span><strong>订单号：</strong>${item.order_id}</span>
-          <span><strong>订单开始时间：</strong>${item.start_time}</span>
-          <span><strong>订单结束时间：</strong>${item.end_time}</span>
-          <span><strong>支付方式-金额：</strong>${item.pays_type}:${item.payment_amount}</span>
-          <span><strong>投诉场地：</strong>${item.reservation_id}:${item.venue_name}</span>
-          <span><strong>申诉人UID：</strong>${item.user_id}</span>
-          <span><strong>原因：</strong>${item.reason}</span>
-          ${item.image_url ? `<img src="https://ruoche.oss-cn-beijing.aliyuncs.com/${item.image_url}" onclick="showImageModal('https://ruoche.oss-cn-beijing.aliyuncs.com/${item.image_url}')" />` : ''} 
+          <span><strong>订单号：</strong>${RcSafeUI.text(item.order_id)}</span>
+          <span><strong>订单开始时间：</strong>${RcSafeUI.text(item.start_time)}</span>
+          <span><strong>订单结束时间：</strong>${RcSafeUI.text(item.end_time)}</span>
+          <span><strong>支付方式-金额：</strong>${RcSafeUI.text(item.pays_type)}:${RcSafeUI.text(item.payment_amount)}</span>
+          <span><strong>投诉场地：</strong>${RcSafeUI.text(item.reservation_id)}:${RcSafeUI.text(item.venue_name)}</span>
+          <span><strong>申诉人UID：</strong>${RcSafeUI.text(item.user_id)}</span>
+          <span><strong>原因：</strong>${RcSafeUI.text(item.reason)}</span>
+          ${imageUrl ? `<img src="${RcSafeUI.text(imageUrl)}" data-image-url="${RcSafeUI.text(imageUrl)}" onclick="showImageModal(this.dataset.imageUrl)" />` : ''} 
           <div class="button-group">
-              <button class="action-button approve" onclick="handleAppeal(${item.id}, 'approve')">通过</button>
-              <button class="action-button reject" onclick="handleAppeal(${item.id}, 'reject')">驳回</button>
-              <button class="action-button compensate" onclick="handleAppeal(${item.id}, 'compensate')">补偿能量</button>
+              <button class="action-button approve" data-appeal-id="${RcSafeUI.text(item.id)}" onclick="handleAppeal(Number(this.dataset.appealId), 'approve')">通过</button>
+              <button class="action-button reject" data-appeal-id="${RcSafeUI.text(item.id)}" onclick="handleAppeal(Number(this.dataset.appealId), 'reject')">驳回</button>
+              <button class="action-button compensate" data-appeal-id="${RcSafeUI.text(item.id)}" onclick="handleAppeal(Number(this.dataset.appealId), 'compensate')">补偿能量</button>
           </div>
 
         `;
@@ -350,7 +360,7 @@ async function handleAppeal(id, action) {
   function showImageModal(imageUrl) {
     const modal = document.getElementById('imageModal');
     const modalImg = document.getElementById('modalImage');
-    modalImg.src = imageUrl;
+    modalImg.src = RcSafeUI.image(imageUrl);
     // modalImg.classList.remove('rotate-preview'); // 恢复正常方向
     modal.classList.add('show');
   }
