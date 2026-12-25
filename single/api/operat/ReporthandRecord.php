@@ -18,7 +18,7 @@ function isValidDateStr($date) {
 }
 
 function isAdminRole($roleId) {
-    return (int)$roleId === 1 || (int)$roleId === 2;
+    return (int)$roleId === 1 || (int)$roleId === 2 || (defined('RC_AUDIT_USER') && (int)$roleId === 6);
 }
 
 function appendDateWhere(&$where, &$params, $field, $startDate, $endDate, $isDateLimitedUser, $visibleFrom) {
@@ -134,11 +134,11 @@ function attachLatestMuteRecords($database, &$reports, $venueId) {
 
 // 获取当前用户
 $session_token = $_COOKIE['session_token'] ?? null;
-if (!$session_token) {
+if (!defined('RC_AUDIT_USER') && (!$session_token)) {
     jsonRet(1001, '用户未登录或会话已过期');
 }
 
-$user = $database->getUserBySessionToken($session_token);
+$user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $database->getUserBySessionToken($session_token);
 if (!$user || !$user['role_id']) {
     jsonRet(1001, '用户无效或无权限');
 }

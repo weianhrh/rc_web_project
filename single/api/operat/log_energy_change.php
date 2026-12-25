@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__.'/../lib/PlatformFundsStep.php';
+PlatformFundsStep::enforce('universal_energy');
 require_once '../Database.php';
 
 header('Content-Type: application/json');

@@ -55,7 +55,7 @@ function platform_xh_response(array $user, string $method, string $target, strin
     $timestamp = (string)time();
     $nonce = bin2hex(random_bytes(18));
     $reviewer = (string)$user['username'];
-    $admin = (string)$user['rc_admin_username'];
+    $admin = rc_standalone_reviewer($user) ? 'rc-review-'.(int)$user['id'] : (string)$user['rc_admin_username'];
     // 身份值只允许在单个 HTTP 头中出现，不接受换行。
     if (preg_match('/[\r\n]/', $reviewer . $admin . $target)) platform_fail('无效请求参数');
     $canonical = implode("\n", [$method, $target, $timestamp, $nonce, $reviewer, $admin, hash('sha256', $body)]);
@@ -108,15 +108,25 @@ function platform_send_response(array $response): void
 
 function platform_rc_admin(array $user): void
 {
+    // Called only after platform_authorize and the route/action allowlist.
+    if (rc_standalone_reviewer($user)) {
+        if ((int)($user['status']??0)!==1 || defined('RC_AUDIT_USER')) platform_fail('审核身份无效',403);
+        $rid=(int)$user['id'];
+        $uid=1800000000+$rid;
+        define('RC_AUDIT_USER',['id'=>$uid,'uid'=>$uid,'username'=>'rc-review-'.$rid,'role_id'=>6,
+            'account_type'=>'review','is_mcn'=>false,'venue_id'=>null,'venue_name'=>null,'mcn_id'=>null,'default_venue_id'=>null]);
+        unset($_COOKIE['session_token']);
+        return;
+    }
     $db = review_db();
     $rows = $db->query('SELECT * FROM admin_users WHERE username = ? LIMIT 1', [(string)$user['rc_admin_username']]);
     $admin = $rows[0] ?? null;
-    if (!$admin || !in_array((int)$admin['role_id'], [1, 2], true)) platform_fail('RC 映射审核账号不存在或没有权限', 403);
+    if (!$admin || (int)$admin['role_id']!==2) platform_fail('RC 映射审核账号不存在或没有权限', 403);
     $expires = isset($admin['session_expires']) ? strtotime((string)$admin['session_expires']) : false;
     if (empty($admin['session_token']) || ($expires !== false && $expires < time() + 60)) {
         review_issue_rc_admin_session($db, $user);
     }
-    $rows = $db->query('SELECT session_token FROM admin_users WHERE id = ? LIMIT 1', [(int)$admin['id']]);
+    $rows = $db->query('SELECT session_token FROM admin_users WHERE id = ? AND role_id = 2 LIMIT 1', [(int)$admin['id']]);
     $_COOKIE['session_token'] = (string)($rows[0]['session_token'] ?? '');
     $db->close();
     if ($_COOKIE['session_token'] === '') platform_fail('RC 审核账号会话创建失败', 503);

@@ -10,12 +10,12 @@ $db   = new Database();
 $session_token = $_COOKIE['session_token'] ?? null;
 
 // 验证 session_token 并获取用户信息
-if (!$session_token) {
+if (!defined('RC_AUDIT_USER') && (!$session_token)) {
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或会话已过期', 'data' => []]);
     exit;
 }
 
-$user = $db->getUserBySessionToken($session_token);
+$user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $db->getUserBySessionToken($session_token);
 
 // 检查用户是否存在和权限获取
 if (!$user || !$user['role_id']) {

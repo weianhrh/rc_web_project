@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__.'/../lib/PlatformFundsStep.php';
+PlatformFundsStep::enforce('gold');
 require_once '../Database.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -30,7 +32,7 @@ if (!$adminUser || empty($adminUser['role_id'])) {
 }
 
 // 仅平台管理员可手动增减金币，场地及MCN账号无此权限。
-if (!in_array((int)$adminUser['role_id'], [1, 2], true)) {
+if ((int)$adminUser['role_id'] !== 1) {
     jsonOut(1002, '无权限操作用户金币');
 }
 

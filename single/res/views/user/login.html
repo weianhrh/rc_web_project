@@ -19,6 +19,7 @@
         <label class="layadmin-user-login-icon layui-icon layui-icon-password" for="LAY-user-login-password"></label>
         <input type="password" name="password" id="LAY-user-login-password" lay-verify="required" placeholder="密码" class="layui-input">
       </div>
+      <div class="layui-form-item"><label class="layadmin-user-login-icon layui-icon layui-icon-vercode" for="rc-admin-otp"></label><input type="text" id="rc-admin-otp" name="otp" class="layui-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="验证器动态码（超级管理员必填）"></div>
       
       <div class="layui-form-item">
         <button class="layui-btn layui-btn-fluid" lay-submit lay-filter="LAY-user-login-submit">登 入</button>

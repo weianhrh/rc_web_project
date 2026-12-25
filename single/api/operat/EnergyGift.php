@@ -1,4 +1,8 @@
 <?php
+require_once __DIR__.'/../lib/PlatformFundsStep.php';
+if (in_array($_POST['action'] ?? null, ['gift_energy','gift_all_energy','clear_energy','clear_all_energy'], true)) {
+    PlatformFundsStep::enforce($_POST['action']);
+}
 
 // 引入数据库连接类
 require_once '../Database.php'; 

@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__.'/../lib/PlatformFundsStep.php';
+PlatformFundsStep::enforce('wallet');
 require_once __DIR__ . '/../Database.php';
 
 header('Content-Type: application/json; charset=utf-8');

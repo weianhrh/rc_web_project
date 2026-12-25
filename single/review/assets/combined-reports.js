@@ -51,7 +51,7 @@
     if (record.notes) card.append(el('div', 'report-content', '备注：' + record.notes));
     const imageURL = safeURL(record.image_url, p);
     if (imageURL) { const image = el('img', 'report-image'); image.src = API.media(p, imageURL); image.alt = '举报截图'; image.loading = 'lazy'; image.addEventListener('click', () => showImage(imageURL, p)); card.append(image); }
-    if (!history && [1, 2].includes(states[p].role)) {
+    if (!history && ([1, 2].includes(states[p].role) || (p === 'rc' && states[p].role === 6))) {
       const actions = el('div', 'action-row');
       actions.append(button('修改处理状态', '', () => statusAction(record, p)), button('无效', 'danger', () => invalidAction(record, p)));
       const comment = voice && String(record.report_type) === '1';

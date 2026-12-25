@@ -183,6 +183,17 @@ function authSecurityAdminReply($success,$message,$data=[],$extra=[]) {
     header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');
     echo json_encode(array_merge(['code'=>$success?0:1,'msg'=>$message,'data'=>$data],$extra),JSON_UNESCAPED_UNICODE);
 }
+function rcAdminOtpCheck($id,$code) {
+    if(!is_string($code) || strlen($code)>6) return 'invalid';
+    $s=@stream_socket_client('unix:///run/rc-otp/check.sock',$errno,$err,1);
+    if (!$s) return 'error';
+    stream_set_timeout($s,2);
+    $req=json_encode(['id'=>(int)$id,'code'=>$code]);
+    if ($req===false || @fwrite($s,$req."\n")!==strlen($req)+1) { fclose($s); return 'error'; }
+    $state=trim((string)@fgets($s,64));
+    fclose($s);
+    return in_array($state,['verified','invalid','required','unprovisioned','reused','limited'],true)?$state:'error';
+}
 function authSecurityAdminLogin($db,$input) {
     $username=$input['username']??'';$password=$input['password']??'';
     if (!is_scalar($username) || !is_string($password) || (string)$username==='' || $password==='' || strlen((string)$username)>128 || strlen($password)>1024) {authSecurityAdminReply(false,'用户名或密码错误');return;}
@@ -191,13 +202,23 @@ function authSecurityAdminLogin($db,$input) {
         $guard=new PasswordAttemptGuard('admin');$ticket=$guard->begin($username,authSecurityIp($_SERVER));
         if (!$ticket['allowed']) {authSecurityLog('blocked',$username,['reason'=>$ticket['reason']]);authSecurityAdminReply(false,'登录尝试过于频繁，请稍后重试',[],['retry_after'=>$ticket['retry_after']]);return;}
         $c=$db->getConnection();
-        $rows=authSecurityQuery($c,"SELECT au.id,au.username,au.password,au.account_type,CASE WHEN au.account_type='mcn' THEN COALESCE(mo.status,0) ELSE 1 END account_status FROM admin_users au LEFT JOIN mcn_organizations mo ON mo.id=au.mcn_id WHERE au.username=? LIMIT 2",[$username]);
+        $rows=authSecurityQuery($c,"SELECT au.id,au.role_id,au.username,au.password,au.account_type,CASE WHEN au.account_type='mcn' THEN COALESCE(mo.status,0) ELSE 1 END account_status FROM admin_users au LEFT JOIN mcn_organizations mo ON mo.id=au.mcn_id WHERE au.username=? LIMIT 2",[$username]);
         $user=count($rows)===1?$rows[0]:null;
         $dummy='$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
         $valid=password_verify($password,$user['password']??$dummy);
         if (!$user || !$valid || (int)$user['account_status']!==1) {$guard->finish($ticket,false);authSecurityLog('failure',$username);authSecurityAdminReply(false,'用户名或密码错误');return;}
+        if (!isset($user['role_id'])) throw new RuntimeException('Admin role unavailable');
+        if ((int)$user['role_id']===1) {
+            $state=rcAdminOtpCheck($user['id'],$input['otp']??'');
+            authSecurityLog('mfa_'.$state,$username,['admin_id'=>(int)$user['id']]);
+            if ($state!=='verified') {
+                $guard->finish($ticket,false);
+                $messages=['invalid'=>'动态码错误，请核对账号和手机时间','required'=>'超级管理员必须输入六位动态码','unprovisioned'=>'请先联系运维领取独立绑定二维码','reused'=>'请等待下一组动态码','limited'=>'动态码错误次数过多，请稍后重试'];
+                authSecurityAdminReply(false,$messages[$state]??'动态码验证暂不可用，请稍后重试');return;
+            }
+        }
         // Existing backend endpoints use one token per account. Keep it while any current session is valid.
-        $account = [$user['id'], $user['password']];
+        $account = [$user['id'], $user['password'], (int)$user['role_id']];
         authSecurityQuery(
             $c,
             "UPDATE admin_users
@@ -206,14 +227,14 @@ function authSecurityAdminLogin($db,$input) {
                         THEN ? ELSE session_token
                     END,
                     session_expires = GREATEST(COALESCE(session_expires, NOW()), DATE_ADD(NOW(), INTERVAL 30 DAY))
-              WHERE id = ? AND password = ?",
+              WHERE id = ? AND password = ? AND role_id = ?",
             array_merge([authSecurityToken()], $account),
             true
         );
         // Read the token selected by the atomic update, including concurrent or same-second logins.
         $sessionRows = authSecurityQuery(
             $c,
-            'SELECT session_token FROM admin_users WHERE id = ? AND password = ? AND session_expires > NOW()',
+            'SELECT session_token FROM admin_users WHERE id = ? AND password = ? AND role_id = ? AND session_expires > NOW()',
             $account
         );
         $token = $sessionRows[0]['session_token'] ?? '';

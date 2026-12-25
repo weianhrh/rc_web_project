@@ -9,4 +9,5 @@ if (!$user) {
     http_response_code(401);
     exit;
 }
+header('X-Kwx-Reviewer: ' . (int)$user['id']);
 http_response_code(204);

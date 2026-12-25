@@ -3,7 +3,7 @@
 require_once '../Database.php';
 $database = new Database();
 $session_token = $_COOKIE['session_token'] ?? null;
-$user = $database->getUserBySessionToken($session_token);
+$user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $database->getUserBySessionToken($session_token);
 
 if ($user) {
     echo json_encode([

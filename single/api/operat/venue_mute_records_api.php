@@ -65,11 +65,11 @@ try {
 
     // ===== 后台登录鉴权 =====
     $sessionToken = $_COOKIE['session_token'] ?? '';
-    if (!$sessionToken) {
+    if (!defined('RC_AUDIT_USER') && (!$sessionToken)) {
         out_json(1001, '用户未登录或会话已过期', []);
     }
 
-    $loginUser = $database->getUserBySessionToken($sessionToken);
+    $loginUser = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $database->getUserBySessionToken($sessionToken);
     if (!$loginUser || empty($loginUser['role_id'])) {
         out_json(1001, '用户未登录或无权访问', []);
     }
@@ -79,7 +79,7 @@ try {
     $loginUid = intval($loginUser['uid'] ?? $loginUser['user_uid'] ?? 0);
     $isAdmin = in_array($roleId, [1, 2], true);
     $canAddMute = in_array($roleId, [1, 3], true);
-    $canGlobalMute = in_array($roleId, [1, 2], true);
+    $canGlobalMute = in_array($roleId, [1, 2], true) || defined('RC_AUDIT_USER');
 
     // ===== 不能被禁言的 UID 白名单：平台官方巡查 / 系统账号 =====
     // 注意：这里判断的是“被封禁人的 UID”，不是操作人的 UID。
@@ -94,6 +94,7 @@ try {
     ];
 
     $action = strtolower(req_str('action', 'list'));
+    if (defined('RC_AUDIT_USER') && $action !== 'global_mute') { http_response_code(403);exit; }
 
     // ===== 投诉处理：评论/弹幕举报执行全场限时禁言 =====
     // 为兼容用户端按 venue_id 查询 banned_users 的现有逻辑，这里给当前所有场地分别写入一条有效禁言。

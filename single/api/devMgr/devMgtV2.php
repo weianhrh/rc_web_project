@@ -141,12 +141,12 @@ $redisHelper->connect();
 $redisHelper->selectDb(1); // 使用1号数据库作为“封禁记录池”
 
 $session_token = $_COOKIE['session_token'] ?? null; 
-if (!$session_token) { 
+if (!defined('RC_AUDIT_USER') && (!$session_token)) { 
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或会话已过期', 'data' => []]); 
     exit; 
 } 
 
-$user = $database->getUserBySessionToken($session_token); 
+$user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $database->getUserBySessionToken($session_token); 
 if (!$user || !$user['role_id']) { 
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或无权访问', 'data' => []]); 
     exit; 

@@ -20,7 +20,11 @@ if ($action !== '') {
     $fields['venue_id'] = (string)(int)$_POST['venue_id'];
     if ($source === 'rc') {
         platform_rc_admin($uploadReviewer);
-        $fields['session_token'] = (string)($_COOKIE['session_token'] ?? '');
+        if (defined('RC_AUDIT_USER')) {
+            unset($fields['action'],$fields['venue_id']);
+        } else {
+            $fields['session_token'] = (string)($_COOKIE['session_token'] ?? '');
+        }
     }
 }
 $url = $source === 'rc' ? 'https://rcwulian.cn/app/img/userimg/upload_profile.php' : 'https://sxzjjx.cn/app/img/userimg/upload_profile.php';
@@ -32,5 +36,26 @@ curl_close($curl);
 if ($result === false || $status !== 200) platform_fail('图片上传服务暂不可用，请稍后重试', 502);
 $json = json_decode($result, true);
 if (!is_array($json)) platform_fail('图片上传服务返回格式错误', 502);
+if (defined('RC_AUDIT_USER') && $source==='rc' && $action==='update_venue_pictrue' && (int)($json['code']??-1)===0) {
+    $imageUrl=(string)($json['url']??'');
+    if (!preg_match('~\Ahttps://rcwulian\.cn/app/imgv2/img/upload_[0-9]+_[0-9a-f]{32}\.(?:jpg|png|webp|gif)\z~D',$imageUrl)) platform_fail('审核图片地址无效',502);
+    $vid=(int)$_POST['venue_id'];
+    $db=review_db();
+    $db->beginTransaction();
+    try {
+        $rows=$db->query('SELECT id FROM venues WHERE id=? FOR UPDATE',[$vid]);
+        if (!$rows || $db->query('UPDATE venues SET image_url=? WHERE id=?',[$imageUrl,$vid],true)===false ||
+            $db->query("UPDATE venue_image_reviews SET status='approved' WHERE venue_id=?",[$vid],true)===false)
+            throw new RuntimeException('approval failed');
+        $db->commit();
+    } catch (Throwable $e) { $db->rollBack(); platform_fail('图片审核未保存',500); }
+    $db->close();
+    chdir(dirname(__DIR__).'/api/venue');
+    require_once dirname(__DIR__).'/api/venue/_venue_locks.php';
+    $locks=new VenueLocks();
+    if (!$locks->get('image',$vid)) $locks->set('image',$vid,'场地图片审核通过（首次）',RC_AUDIT_USER['uid']);
+    error_log('[rc-review] actor='.RC_AUDIT_USER['id'].' route=venue-image-approval');
+    $json['msg']='上传并更新场地头像成功';
+}
 header('Content-Type: application/json; charset=utf-8');
 echo json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

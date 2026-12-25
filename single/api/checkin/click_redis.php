@@ -17,7 +17,7 @@ function bad($msg){
 
 try {
     $db = new Database();
-    $user = $db->getUserBySessionToken($_COOKIE['session_token'] ?? '');
+    $user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $db->getUserBySessionToken($_COOKIE['session_token'] ?? '');
     if (!$user) bad('未登录或会话失效');
     $uid = (int)$user['uid'];
 

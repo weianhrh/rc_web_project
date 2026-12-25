@@ -119,14 +119,14 @@ function isBeforeLimitDateTime($value, $limitDateTime) {
 }
 
 $database = new Database();
-$session_token = $_COOKIE['session_token'] ?? null;
+$session_token = defined('RC_AUDIT_USER') ? platform_csrf() : ($_COOKIE['session_token'] ?? null);
 
-if (!is_string($session_token) || $session_token === '') {
+if (!defined('RC_AUDIT_USER') && (!is_string($session_token) || $session_token === '')) {
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或会话已过期', 'data' => []], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-$user = $database->getUserBySessionToken($session_token);
+$user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $database->getUserBySessionToken($session_token);
 
 if (!$user || !$user['role_id']) {
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或无权访问', 'data' => []], JSON_UNESCAPED_UNICODE);

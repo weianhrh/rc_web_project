@@ -7,13 +7,13 @@ require_once '../RedisHelper.php';
 $database = new Database();
 
 $session_token = $_COOKIE['session_token'] ?? null;
-if (!$session_token) {
+if (!defined('RC_AUDIT_USER') && (!$session_token)) {
     echo json_encode(['code' => 1001, 'msg' => '未登录']);
     exit;
 }
 
-$user = $database->query("SELECT role_id FROM admin_users WHERE session_token = ?", [$session_token]);
-if (!$user || !in_array((int)$user[0]['role_id'], [1, 2], true)) {
+$user = defined('RC_AUDIT_USER') ? [RC_AUDIT_USER] : $database->query("SELECT role_id FROM admin_users WHERE session_token = ?", [$session_token]);
+if (!$user || (!defined('RC_AUDIT_USER') && !in_array((int)$user[0]['role_id'], [1, 2], true))) {
     echo json_encode(['code' => 1002, 'msg' => '权限不足']);
     exit;
 }

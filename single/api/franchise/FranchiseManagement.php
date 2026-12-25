@@ -2,12 +2,8 @@
 // 开启会话
 session_start();
 
-require_once '../Database.php';
-function logMessage($message) {
-    $logFile = __DIR__ . '/editAupdate.log';
-    $timestamp = date('Y-m-d H:i:s');
-    file_put_contents($logFile, "[$timestamp] $message\n", FILE_APPEND);
-}
+require_once __DIR__.'/../Database.php';
+header('Cache-Control: no-store');
 // 创建数据库连接
 $database = new Database();
 
@@ -62,9 +58,9 @@ if ($method === 'POST') {
         }
 
         try {
-            // 开启错误报告
-            error_reporting(E_ALL);
-            ini_set('display_errors', 1);
+
+
+
 
             // 获取数据库连接
             $conn = $database->getConnection();
@@ -87,13 +83,12 @@ if ($method === 'POST') {
                 }
             }
 
-            // 调试日志
-            logMessage("接收到的参数：");
-            logMessage("username: " . $username);
-            logMessage("role: " . $roleInt);
-            logMessage("venue_id: " . $venue_id);
-            logMessage("venue_name: " . $venue_name);
-            logMessage("uid: " . $uid);
+
+
+
+
+
+
 
             // 把 venue_name 一起写入
             $insertSql = "INSERT INTO admin_users (
@@ -116,8 +111,7 @@ if ($method === 'POST') {
                 $uid
             ];
 
-            logMessage("执行的SQL: " . $insertSql);
-            logMessage("SQL参数: " . json_encode($params));
+
 
             $stmt = $conn->prepare($insertSql);
             if (!$stmt) {
@@ -128,128 +122,58 @@ if ($method === 'POST') {
             $stmt->bind_param("ssisss", $username, $hashedPassword, $roleInt, $venue_id, $venue_name, $uid);
 
             if (!$stmt->execute()) {
-                throw new Exception("SQL执行失败: " . $stmt->error);
+                throw new RuntimeException('insert failed', $stmt->errno);
             }
 
             echo json_encode(['code' => 0, 'msg' => '添加成功', 'data' => []]);
             exit;
 
-        } catch (Exception $e) {
-            logMessage("错误详情: " . $e->getMessage());
-            echo json_encode([
-                'code' => 1,
-                'msg'  => '用户注册失败,用户名已存在,请重新换的未注册的用户名: ' . $e->getMessage(),
-                'data' => []
-            ]);
+        } catch (Throwable $e) {
+            error_log(sprintf('[rc-account] create failed actor=%d errno=%d', $user['id'], $e->getCode()));
+            $msg = (int)$e->getCode()===1062 ? '用户名已存在，请更换用户名' : '未能创建账号，请检查角色、主播 UID 和所属场地';
+            echo json_encode(['code'=>1,'msg'=>$msg,'data'=>[]],JSON_UNESCAPED_UNICODE);
             exit;
         }
-
-        // $database->close(); // 一般放到脚本末尾或交给 PHP 结束时自动关闭
-
-    // ===== 2) 更新用户 =====
     } elseif ($action === 'updateuser') {
-        // 更新加盟商信息
-        $id       = $_POST['id'] ?? null;
-        $username = $_POST['username'] ?? '';
-        $password = $_POST['password'] ?? '';
-        $role     = $_POST['role'] ?? '3';
-        $venue_id = $_POST['venue_id'] ?? null;
-        $uid      = $_POST['uid'] ?? null;
-
-        if (!$id) {
-            echo json_encode(['code' => 1, 'msg' => '缺少ID', 'data' => []]);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        require_once __DIR__.'/../AuthSecurity.php';
+        $reply = static function($code,$msg) {
+            echo json_encode(['code'=>$code,'msg'=>$msg,'data'=>[]],JSON_UNESCAPED_UNICODE);
             exit;
+        };
+        if (!authSecuritySameOrigin() || (empty($_SERVER['HTTP_ORIGIN']) && ($_SERVER['HTTP_SEC_FETCH_SITE']??'')!=='same-origin')
+            || ($_SERVER['HTTP_X_RC_EDIT']??'')!=='1') {
+            $reply(1003,'请从 RC 后台刷新账号管理页面后再提交');
         }
-
-        if (!$username) {
-            echo json_encode(['code' => 1, 'msg' => '用户名不能为空', 'data' => []]);
-            exit;
+        foreach (['id','revision','role','username','uid','venue_id'] as $field) {
+            if (!isset($_POST[$field]) || !is_string($_POST[$field])) $reply(1,'编辑资料不完整，请刷新后重试');
         }
-
-        $target = $database->query("SELECT role_id, account_type FROM admin_users WHERE id = ? LIMIT 1", [(int)$id]);
-        if (!$target) {
-            echo json_encode(['code' => 1, 'msg' => '待修改账号不存在', 'data' => []]);
-            exit;
+        $pw=$_POST['password']??'';
+        $otp=$_POST['otp']??'';
+        if (!is_string($pw) || !is_string($otp) || strlen($otp)>6) $reply(1,'输入格式无效');
+        if ($pw!=='' && (strlen($pw)<8 || strlen($pw)>72 || strpos($pw,chr(0))!==false)) {
+            $reply(1,'新密码长度须为 8 至 72 字节');
         }
-        if ((int)$role_id !== 1 && (($target[0]['account_type'] ?? 'single') === 'mcn' || (int)$target[0]['role_id'] <= 2)) {
-            echo json_encode(['code' => 1003, 'msg' => '当前账号无权修改该账号', 'data' => []]);
-            exit;
+        $request=['actor'=>(int)$user['id'],'proof'=>hash('sha256',$session_token),'otp'=>$otp];
+        foreach (['id','revision','role','username','uid','venue_id'] as $key) $request[$key]=$_POST[$key];
+        if ($pw!=='') {
+            $request['pw']=password_hash($pw,PASSWORD_BCRYPT,['cost'=>10]);
+            if (!$request['pw']) $reply(500,'密码处理失败，请重试');
         }
+        $line=json_encode($request,JSON_UNESCAPED_UNICODE);
+        if ($line===false || strlen($line)>4096) $reply(1,'表单内容超出限制或格式无效');
+        session_write_close();
+        $socket=@stream_socket_client('unix:///run/rc-acct/edit.sock',$errno,$error,2);
+        if (!$socket) $reply(500,'账号保存服务暂不可用，请稍后重试');
+        stream_set_timeout($socket,10);
+        $ok=@fwrite($socket,$line."\n")===strlen($line)+1;
+        $raw=$ok ? @fgets($socket,4096) : false;
+        fclose($socket);
+        $result=json_decode((string)$raw,true);
+        if (!is_array($result) || !isset($result['code'],$result['msg'])) $reply(500,'未收到保存结果，请刷新列表核对后重试');
+        $reply((int)$result['code'],$result['msg']);
 
-        $roleInt = (int)$role;
-
-        try {
-            $conn = $database->getConnection();
-            if (!$conn) {
-                throw new Exception("数据库连接失败");
-            }
-
-            // 先根据 venue_id 查 venue_name
-            $venue_name = null;
-            if (!empty($venue_id)) {
-                $vs = $conn->prepare("SELECT venue_name FROM venues WHERE id = ? LIMIT 1");
-                if ($vs) {
-                    $vs->bind_param("i", $venue_id);
-                    $vs->execute();
-                    $res = $vs->get_result();
-                    if ($row = $res->fetch_assoc()) {
-                        $venue_name = $row['venue_name'];
-                    }
-                    $vs->close();
-                }
-            }
-
-            // 根据有没有填写密码，决定是否更新密码
-            // 把 venue_name 一起更新
-            $fields = "username = ?, role_id = ?, venue_id = ?, venue_name = ?, uid = ?, updated_at = NOW()";
-            $types  = "sisss"; // username(s), role(i), venue_id(s), venue_name(s), uid(s)
-            $params = [$username, $roleInt, $venue_id, $venue_name, $uid];
-
-            if (!empty($password)) {
-                // 用户有输入新密码，则更新密码
-                $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
-                $fields = "password = ?, " . $fields;
-                $types  = "s" . $types;
-                array_unshift($params, $hashedPassword);
-            }
-
-            // WHERE 条件
-            $fields .= " WHERE id = ?";
-            $types  .= "i";
-            $params[] = $id;
-
-            $sql = "UPDATE admin_users SET " . $fields;
-
-            // 调试日志
-            logMessage("UPDATE SQL: " . $sql);
-            logMessage("UPDATE params: " . json_encode($params));
-
-            $stmt = $conn->prepare($sql);
-            if (!$stmt) {
-                throw new Exception("SQL准备失败: " . $conn->error);
-            }
-
-            // 动态绑定参数
-            $stmt->bind_param($types, ...$params);
-
-            if (!$stmt->execute()) {
-                throw new Exception("SQL执行失败: " . $stmt->error);
-            }
-
-            echo json_encode(['code' => 0, 'msg' => '更新成功', 'data' => []]);
-            exit;
-
-        } catch (Exception $e) {
-            logMessage("更新用户错误: " . $e->getMessage());
-            echo json_encode([
-                'code' => 1,
-                'msg'  => '用户更新失败,用户名已存在,请重新换的未注册的用户名: ' . $e->getMessage(),
-                'data' => []
-            ]);
-            exit;
-        }
-
-    // ===== 3) 加载 admin_users 列表 =====
     } elseif ($action === 'loadingdata') {
         try {
             $query = "SELECT
@@ -261,7 +185,8 @@ if ($method === 'POST') {
                 uid,
                 created_at,
                 updated_at,
-                account_type
+                account_type,
+                SHA2(JSON_ARRAY(id,username,role_id,venue_id,uid,account_type,mcn_id,updated_at),256) AS edit_version
             FROM admin_users" . ((int)$role_id === 1 ? "" : " WHERE account_type <> 'mcn' AND role_id IN (3,4)");
 
             $stmt = $database->getConnection()->prepare($query);
@@ -277,7 +202,7 @@ if ($method === 'POST') {
 
             echo json_encode(['code' => 200, 'msg' => '数据加载成功', 'data' => $list]);
         } catch (Exception $e) {
-            echo json_encode(['code' => 500, 'msg' => '数据库查询出错: ' . $e->getMessage(), 'data' => []]);
+            echo json_encode(['code' => 500, 'msg' => '读取失败，请刷新后重试', 'data' => []]);
         }
 
     // ===== 4) 场地列表 =====
@@ -297,7 +222,7 @@ if ($method === 'POST') {
 
             echo json_encode(['code' => 200, 'msg' => '场地数据加载成功', 'data' => $list]);
         } catch (Exception $e) {
-            echo json_encode(['code' => 500, 'msg' => '数据库查询出错: ' . $e->getMessage(), 'data' => []]);
+            echo json_encode(['code' => 500, 'msg' => '读取失败，请刷新后重试', 'data' => []]);
         }
 
     // ===== 5) 角色列表 =====
@@ -317,7 +242,7 @@ if ($method === 'POST') {
 
             echo json_encode(['code' => 200, 'msg' => '角色数据加载成功', 'data' => $list]);
         } catch (Exception $e) {
-            echo json_encode(['code' => 500, 'msg' => '数据库查询出错: ' . $e->getMessage(), 'data' => []]);
+            echo json_encode(['code' => 500, 'msg' => '读取失败，请刷新后重试', 'data' => []]);
         }
 
     } else {

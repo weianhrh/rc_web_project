@@ -18,6 +18,17 @@ try {
 }
 if ($source === 'xh') platform_send_response(platform_xh_response($user, $method, $target, $body, $contentType));
 platform_rc_admin($user);
+if (defined('RC_AUDIT_USER')) {
+    if ($route['path']==='/api/operat/EnergyGift.php') {
+        if ($method!=='POST' || ($_POST['action']??'')!=='get_venues') platform_fail('仅允许查询场地',403);
+        $reviewDb=review_db();
+        $venues=$reviewDb->query('SELECT id, venue_name FROM venues');
+        $reviewDb->close();
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['code'=>0,'msg'=>'成功','data'=>$venues],JSON_UNESCAPED_UNICODE); exit;
+    }
+    if ($method==='POST') error_log('[rc-review] actor='.RC_AUDIT_USER['id'].' route='.$route['path']);
+}
 $_GET = $route['query'];
 $_REQUEST = array_merge($_GET, $_POST);
 $_SERVER['QUERY_STRING'] = explode('?', $target, 2)[1] ?? '';

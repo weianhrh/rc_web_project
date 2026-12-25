@@ -349,40 +349,41 @@
                         pricingItem.dataset.venueId = String(item.venue_id ?? '').trim();
                         pricingItem.dataset.venueName = String(item.venue_name ?? '').trim().toLowerCase();
                         pricingItem.dataset.uid = String(item.uid ?? '').trim();
+                        const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
                         pricingItem.innerHTML = ` 
                             <div class="label">ID</div> 
-                            <div class="value">${item.id}</div>   
+                            <div class="value">${esc(item.id)}</div>   
 
                             <div class="label">用户名</div> 
-                            <div class="value">${item.username}</div>   
+                            <div class="value">${esc(item.username)}</div>   
 
                             <div class="label">权限角色ID</div> 
-                            <div class="value">${item.role_id}</div>   
+                            <div class="value">${esc(item.role_id)}</div>   
 
                             <div class="label">场地名称</div> 
-                            <div class="value">${item.venue_name}</div>   
+                            <div class="value">${esc(item.venue_name)}</div>   
 
                             <div class="label">绑定的场地ID</div> 
-                            <div class="value">${item.venue_id}</div>   
+                            <div class="value">${esc(item.venue_id)}</div>   
 
                             <div class="label">绑定的用户uid</div> 
-                            <div class="value">${item.uid}</div>   
+                            <div class="value">${esc(item.uid)}</div>   
 
                             <div class="label">创建时间</div> 
-                            <div class="value">${item.created_at}</div>   
+                            <div class="value">${esc(item.created_at)}</div>   
 
                             <div class="label">更新时间</div> 
-                            <div class="value">${item.updated_at}</div>   
+                            <div class="value">${esc(item.updated_at)}</div>   
 
                             <div class="label">操作</div>
                             <div class="value">
                                 <button 
                                     class="edit-btn"
-                                    data-id="${item.id}"
-                                    data-username="${item.username}"
-                                    data-role_id="${item.role_id}"
-                                    data-venue_id="${item.venue_id}"
-                                    data-uid="${item.uid || ''}"
+                                    data-id="${esc(item.id)}" data-revision="${esc(item.edit_version)}"
+                                    data-username="${esc(item.username)}"
+                                    data-role_id="${esc(item.role_id)}"
+                                    data-venue_id="${esc(item.venue_id)}"
+                                    data-uid="${esc(item.uid)}"
                                 >编辑</button>
                             </div>
                         `; 
@@ -462,6 +463,8 @@
             // 打开「新增」弹窗 
          addBtn.onclick = function () { 
     formMode = 'add';
+    resetStep();
+    addForm.dataset.opened = String(Number(addForm.dataset.opened || 0)+1);
 
     idInput.value = '';
     usernameInput.value = '';
@@ -501,7 +504,11 @@
                 const btn = e.target.closest('.edit-btn');
                 if (!btn) return;
 
+                if (!roleSelect.options.length || !venueSelect.options.length) { alert('请等待角色和场地列表加载完成'); return; }
                 formMode = 'edit';
+                resetStep();
+                addForm.dataset.revision = btn.dataset.revision;
+                addForm.dataset.opened = String(Number(addForm.dataset.opened || 0)+1);
 
                 const id        = btn.getAttribute('data-id');
                 const username  = btn.getAttribute('data-username');
@@ -515,7 +522,11 @@
                 uidInput.value       = uid || '';
 
                 roleSelect.value  = role_id || '';
+                if (!venue_id && !venueSelect.querySelector('option[value=""]')) venueSelect.add(new Option('未绑定',''));
                 venueSelect.value = venue_id || '';
+                if (venueSelect.value !== (venue_id || '') || roleSelect.value !== role_id) {
+                    alert('当前场地或角色不在可选列表中，请刷新后核对'); return;
+                }
 
                 // 编辑：默认不修改密码 -> 显示勾选 + 勾上 + 隐藏输入框
                 keepPwWrap.style.display = 'block';
@@ -528,48 +539,71 @@
  
             // 提交表单：新增 or 更新
             const addForm = document.getElementById('add-form');   
-            addForm.onsubmit = function (event) { 
-                event.preventDefault();   
-                const formData = new FormData(addForm); 
+            const otpBox = document.getElementById('rc-otp-box');
+            const otpInput = document.getElementById('rc-edit-otp');
+            const hint = document.getElementById('rc-edit-hint');
+            const submit = addForm.querySelector('button[type="submit"]');
+            function resetStep() {
+                otpInput.value = '';
+                otpInput.required = false;
+                otpBox.hidden = true;
+                hint.textContent = '';
+                submit.textContent = '提交';
+            }
+            addForm.addEventListener('input', event => {
+                if (event.target !== otpInput) resetStep();
+            });
+            addForm.onsubmit = async function (event) {
+                event.preventDefault();
+                if (submit.disabled) return;
+                const edit = formMode === 'edit';
+                const formData = new FormData(addForm);
+                formData.set('action',edit ? 'updateuser' : 'adduser');
+                if (edit) {
+                    if (keepPwCheckbox.checked) formData.set('password','');
+                    else if (!passwordInput.value) { hint.textContent='请填写新密码或选择本次不修改密码';return; }
+                    formData.set('revision',addForm.dataset.revision || '');
+                    if (!otpBox.hidden) formData.set('otp',otpInput.value.trim());
+                }
+                const opened=addForm.dataset.opened;
+                submit.disabled=true;
+                try {
+                    const res=await fetch('/api/franchise/FranchiseManagement.php',{
+                        method:'POST',headers:{'X-RC-Edit':'1'},body:formData,credentials:'same-origin',cache:'no-store'
+                    });
+                    const data=await res.json();
+                    if (opened!==addForm.dataset.opened) return;
+                    otpInput.value='';
+                    if (data.code===0) {
+                        alert(data.msg || '已保存');
+                        location.reload();
+                    } else if (edit && data.code===1201) {
+                        otpBox.hidden=false;
+                        otpInput.required=true;
+                        hint.textContent=data.msg;
+                        submit.textContent='验证并保存';
+                        otpInput.focus();
+                    } else {
+                        resetStep();
+                        hint.textContent=data.msg || '操作失败，请刷新后核对';
+                        hint.scrollIntoView({block:'nearest'});
+                    }
+                } catch (error) {
+                    if (opened===addForm.dataset.opened) {
+                        resetStep();
+                        hint.textContent='未收到保存结果，请刷新列表核对后再操作。';
+                    }
+                } finally { submit.disabled=false; }
+            };
 
-                if (formMode === 'edit') {
-                    formData.append('action', 'updateuser');
-                } else {
-                    formData.append('action', 'adduser');
-                }
-                
-                for (let pair of formData.entries()) {
-                    console.log(pair[0] + ': ' + pair[1]);
-                }
-                
-                fetch('https://open.rcwulian.cn/api/franchise/FranchiseManagement.php', { 
-                    method: 'POST', 
-                    body: formData 
-                }) 
-                .then(response => response.json())   
-                .then(data => { 
-                    console.log('服务器响应:', data); 
-                    if (data.code === 0) { 
-                        alert((formMode === 'edit' ? '更新成功：' : '添加成功：') + JSON.stringify(data));   
-                        location.reload();   
-                    } else { 
-                        alert((formMode === 'edit' ? '更新失败：' : '添加失败：') + JSON.stringify(data));   
-                    } 
-                }) 
-                .catch(error => { 
-                    console.error('请求出错:', error); 
-                    alert('请求出错：' + error.message);
-                }); 
-            }; 
- 
             roleSelect.addEventListener('change', function() { 
                 const selectedRoleId = this.value;  
-                console.log('选中的权限角色 ID:', selectedRoleId); 
+
             }); 
  
             venueSelect.addEventListener('change', function() { 
                 const selectedVenueId = this.value;  
-                console.log('选中的场地 ID:', selectedVenueId); 
+
             }); 
 
         }); 
@@ -634,7 +668,7 @@
                         </label>
 
                         <div id="pw-input-wrap" style="margin-top:8px;position:relative;">
-                            <input type="password" name="password" class="edit-input" id="password-input">
+                            <input type="password" name="password" autocomplete="new-password" class="edit-input" id="password-input">
                         </div>
                     </div>
                 </div>
@@ -654,6 +688,11 @@
                     <input type="text" name="uid" class="edit-input"> 
                 </div> 
 
+                <div id="rc-otp-box" hidden style="padding:10px 0">
+                    <label for="rc-edit-otp">当前超管动态码</label>
+                    <input id="rc-edit-otp" class="edit-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位动态码">
+                </div>
+                <p id="rc-edit-hint" role="status" aria-live="polite" style="color:#99400d;font-size:14px;line-height:1.6;margin:6px 0"></p>
                 <button type="submit" class="submit-btn">提交</button> 
             </form> 
         </div> 

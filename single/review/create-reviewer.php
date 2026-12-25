@@ -27,8 +27,8 @@ if (strlen($password) < 10) {
 $db = review_db();
 try {
     $admin = $db->query('SELECT role_id FROM admin_users WHERE username = ? LIMIT 1', [$rcUsername]);
-    if (!$admin || !in_array((int)$admin[0]['role_id'], review_config()['allowed_admin_roles'], true)) {
-        throw new RuntimeException('RC内部账号不存在，或不是 role_id 1/2');
+    if (!$admin || (int)$admin[0]['role_id'] !== 2) {
+        throw new RuntimeException('RC内部账号不符合要求，禁止关联超级管理员');
     }
 
     $db->query(
