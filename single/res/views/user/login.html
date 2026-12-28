@@ -11,20 +11,20 @@
       <p> </p>
     </div>
     <div class="layadmin-user-login-box layadmin-user-login-body layui-form">
+      <div id="rc-login-note" role="alert" style="display:none;margin-bottom:10px;color:#c63030;line-height:1.5"></div>
+      <form id="rc-login-primary" method="post">
       <div class="layui-form-item">
         <label class="layadmin-user-login-icon layui-icon layui-icon-username" for="LAY-user-login-username"></label>
-        <input type="text" name="username" id="LAY-user-login-username" lay-verify="required" placeholder="手机号" class="layui-input">
+        <input type="text" name="username" autocomplete="username" id="LAY-user-login-username" required placeholder="手机号" class="layui-input">
       </div>
       <div class="layui-form-item">
         <label class="layadmin-user-login-icon layui-icon layui-icon-password" for="LAY-user-login-password"></label>
-        <input type="password" name="password" id="LAY-user-login-password" lay-verify="required" placeholder="密码" class="layui-input">
+        <input type="password" name="password" autocomplete="current-password" id="LAY-user-login-password" required placeholder="密码" class="layui-input">
       </div>
-      <div class="layui-form-item"><label class="layadmin-user-login-icon layui-icon layui-icon-vercode" for="rc-admin-otp"></label><input type="text" id="rc-admin-otp" name="otp" class="layui-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="验证器动态码（超级管理员必填）"></div>
-      
       <div class="layui-form-item">
-        <button class="layui-btn layui-btn-fluid" lay-submit lay-filter="LAY-user-login-submit">登 入</button>
+        <button class="layui-btn layui-btn-fluid" type="submit">登 入</button>
       </div>
-      
+      </form>
     </div>
   </div>
   
@@ -144,136 +144,101 @@ layui.use(['admin', 'form'], function(){
     } catch (e) {}
   }
 
-  function saveLoginCache(username, password) {
-    username = trimStr(username);
-    password = password || '';
 
-    if (username) {
-      setLocalItem(USERNAME_CACHE_KEY, username);
-    }
-
-    // 按你要求：密码也缓存
-    if (password) {
-      setLocalItem(PASSWORD_CACHE_KEY, password);
-    }
-
-    setLocalItem(SAVED_AT_CACHE_KEY, String(nowSecond()));
-  }
-
-  function clearLoginCache() {
-    removeLocalItem(USERNAME_CACHE_KEY);
-    removeLocalItem(PASSWORD_CACHE_KEY);
-    removeLocalItem(SAVED_AT_CACHE_KEY);
-    removeLocalItem(LOGIN_SUCCESS_AT_KEY);
-  }
-
-  function initLoginFormCache() {
-    var usernameFromUrl = getHashParam('username') || getSearchParam('username');
-    var usernameFromCache = getLocalItem(USERNAME_CACHE_KEY);
-    var passwordFromCache = getLocalItem(PASSWORD_CACHE_KEY);
-
-    var initUsername = usernameFromUrl || usernameFromCache;
-
-    if (initUsername) {
-      $('#LAY-user-login-username').val(initUsername);
-    }
-
-    if (passwordFromCache) {
-      $('#LAY-user-login-password').val(passwordFromCache);
-    }
-
-    form.render();
-  }
-
-  // ===============================
-  // 初始化表单
-  // ===============================
+  removeLocalItem(PASSWORD_CACHE_KEY);
+  var loginName = document.getElementById('LAY-user-login-username');
+  loginName.value=getHashParam('username')||getSearchParam('username')||getLocalItem(USERNAME_CACHE_KEY)||'';
+  loginName.addEventListener('input',function(){setLocalItem(USERNAME_CACHE_KEY,this.value.trim());});
+  window.clearRcAdminLoginCache=function(){
+    [USERNAME_CACHE_KEY,PASSWORD_CACHE_KEY,SAVED_AT_CACHE_KEY,LOGIN_SUCCESS_AT_KEY].forEach(removeLocalItem);
+  };
   form.render();
-
-  // 初始化缓存账号密码
-  initLoginFormCache();
-
-  // 输入账号时实时缓存账号
-  $('#LAY-user-login-username').on('input blur', function(){
-    var username = trimStr(this.value);
-
-    if (username) {
-      setLocalItem(USERNAME_CACHE_KEY, username);
-      setLocalItem(SAVED_AT_CACHE_KEY, String(nowSecond()));
+(function(){
+  const kind='rc', root=document.querySelector('#LAY-user-login');
+  if(!root || root.dataset.loginReady)return;
+  root.dataset.loginReady='1';
+  const first=root.querySelector('#rc-login-primary'), submit=first.querySelector('button[type=submit]');
+  const user=first.querySelector('[name=username]'), pass=first.querySelector('[name=password]');
+  const endpoint='/api/login/login.php';
+  const note=document.querySelector('#rc-login-note');
+  const title=root.querySelector('h2'), original=title && title.textContent;
+  const panel=document.createElement('form');
+  panel.method='post'; panel.className=first.className; panel.style.display='none';
+  first.after(panel);
+  let challenge='',expires=0,busy=false,timer,input;
+  function message(text) {
+    if(kind==='kw'){setHint(text?'error':'',text||'请输入管理员账号和密码。');return;}
+    note.textContent=text; note.style.display=text?'block':'none';
+  }
+  function reset(text) {
+    clearTimeout(timer);challenge='';panel.replaceChildren();panel.style.display='none';
+    first.style.display=''; pass.value=''; if(title)title.textContent=original;
+    message(text||'');pass.focus();
+  }
+  async function request(fields) {
+    const options={method:'POST',credentials:'same-origin',cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}};
+    if(kind==='kw'){
+      options.headers['Content-Type']='application/json';options.body=JSON.stringify(fields);
+    }else options.body=new URLSearchParams(fields);
+    const response=await fetch(endpoint,options);
+    return await response.json();
+  }
+  function show(data){
+    pass.value='';
+    challenge=data.challenge;expires=Date.now()+data.seconds*1000;
+    first.style.display='none';panel.style.display='';panel.replaceChildren();message('');
+    if(title) title.textContent='身份验证';
+    const caption=document.createElement('label');caption.textContent=data.label;
+    caption.htmlFor='admin-confirm-field';caption.style.cssText='display:block;font-size:14px;line-height:1.6;margin-bottom:8px';
+    input=document.createElement('input');
+    input.type='text';input.id=caption.htmlFor;input.inputMode='numeric';input.autocomplete=data.autocomplete;
+    input.maxLength=6;input.required=true;input.pattern='[0-9]{6}';
+    input.style.cssText='display:block;box-sizing:border-box;width:100%;height:48px;margin:0 0 14px;border:1px solid #c5cfdc;border-radius:7px;background:white;color:#162b46;font:22px monospace;text-align:center;letter-spacing:.32em';
+    const main=document.createElement('button');main.type='submit';main.textContent='验证并登录';main.className=submit.className;
+    const tip=document.createElement('p');tip.textContent='请在 2 分钟内完成验证。';tip.style.cssText='font-size:13px;line-height:1.7;margin:0 0 12px;color:inherit';
+    panel.append(caption,input,tip,main);
+    function secondary(label,fn){
+      const b=document.createElement('button');b.type='button';b.textContent=label;
+      b.style.cssText='display:block;width:100%;background:none;border:none;font-size:14px;line-height:30px;cursor:pointer;color:inherit;margin:8px 0 0;padding:0';b.addEventListener('click',fn);panel.append(b);
     }
-  });
-
-  // 输入密码时也实时缓存密码
-  $('#LAY-user-login-password').on('input blur', function(){
-    var password = this.value || '';
-
-    if (password) {
-      setLocalItem(PASSWORD_CACHE_KEY, password);
-      setLocalItem(SAVED_AT_CACHE_KEY, String(nowSecond()));
-    }
-  });
-
-  // ===============================
-  // 提交登录
-  // ===============================
-  form.on('submit(LAY-user-login-submit)', function(obj){
-    var username = trimStr(obj.field.username || '');
-    var password = obj.field.password || '';
-
-    if (!username) {
-      layer.msg('请输入手机号', {icon: 2});
-      return false;
-    }
-
-    if (!password) {
-      layer.msg('请输入密码', {icon: 2});
-      return false;
-    }
-
-    // 提交前先缓存一次，避免 WebView 被杀后丢失
-    saveLoginCache(username, password);
-
-    admin.req({
-      url: '/api/login/login.php',
-      method: 'post',
-      data: obj.field,
-      done: function(res){
-        if (res.code === 0) {
-          // 登录成功后再次保存账号密码
-          saveLoginCache(username, password);
-          setLocalItem(LOGIN_SUCCESS_AT_KEY, String(nowSecond()));
-
-          // 写入 layuiAdmin access_token
-          if (res.data && res.data.access_token) {
-            layui.data('layuiAdmin', {
-              key: 'access_token',
-              value: res.data.access_token
-            });
-          }
-
-          layer.msg('登录成功，即将跳转...', {
-            offset: '15px',
-            icon: 1,
-            time: 1000
-          }, function(){
-            location.hash = '/';
-          });
-
-        } else {
-          layer.msg(res.msg || '登录失败', {icon: 2});
-        }
-      },
-      error: function(){
-        layer.msg('请求失败，请检查网络', {icon: 2});
+    if(data.optional)secondary('暂不绑定，继续登录',()=>send('continue'));
+    secondary('返回登录',()=>send('cancel'));
+    input.focus();clearTimeout(timer);
+    timer=setTimeout(()=>{if(!busy&&challenge)reset('本次验证已超时，请重新登录。');},data.seconds*1000);
+  }
+  async function send(action){
+    if(busy)return;
+    const second=!!challenge;
+    if(second && Date.now()>=expires){reset('本次验证已超时，请重新登录。');return;}
+    if(!second && (!user.value.trim()||!pass.value)){message('请输入账号和密码。');return;}
+    if(!second && action!=='login')return;
+    busy=true;submit.disabled=true;
+    panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+    message('');
+    try{
+      const result=await request(second?{challenge,action,verification:action==='confirm'?input.value.trim():''}:
+        {username:user.value.trim(),password:kind==='mobile'?pass.value.trim():pass.value});
+      if(action==='cancel'){reset('');return;}
+      if(result.code===4602 && result.data && result.data.challenge){show(result.data);return;}
+      if(result.code===0){
+        clearTimeout(timer);pass.value='';if(input)input.value='';
+        setLocalItem(USERNAME_CACHE_KEY,user.value.trim());
+        setLocalItem(LOGIN_SUCCESS_AT_KEY,String(nowSecond()));
+        if(result.data && result.data.access_token)layui.data('layuiAdmin',{key:'access_token',value:result.data.access_token});
+        location.hash='/';
+        return;
       }
-    });
-
-    return false;
-  });
-
-  // 暴露一个清理方法，后面需要时可以在控制台执行：
-  // window.clearRcAdminLoginCache()
-  window.clearRcAdminLoginCache = clearLoginCache;
-
+      if(second && result.code!==4601){reset(result.msg||'请重新登录。');return;}
+      if(second){input.value='';input.focus();}
+      message(result.msg||'登录未完成，请重试。');
+    }catch(e){
+      if(action==='cancel')reset('');else message('登录服务暂不可用，请稍后重试。');
+    }finally{
+      busy=false;submit.disabled=false;panel.querySelectorAll('button').forEach(b=>b.disabled=false);
+    }
+  }
+  first.addEventListener('submit',e=>{e.preventDefault();send('login');});
+  panel.addEventListener('submit',e=>{e.preventDefault();send('confirm');});
+})();
 });
 </script>

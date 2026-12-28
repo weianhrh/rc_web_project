@@ -52,6 +52,12 @@ LUA;
         if (!is_array($r) || count($r)!==3) throw new RuntimeException('Limiter protocol failure');
         return ['allowed'=>(int)$r[0]===1,'retry_after'=>(int)$r[1],'reason'=>$r[2],'token'=>$token,'keys'=>array_slice($keys,0,3)];
     }
+    public function stepStore() {return $this->redis;}
+    // Password accepted, second step outstanding. Release only the in-flight
+    // marker and retain all failure counters until full authentication.
+    public function defer($ticket) {
+        return (int)$this->redis->eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",[$ticket['keys'][2],$ticket['token']],1)===1;
+    }
     public function finish($ticket,$success) {
         $lua=<<<'LUA'
 if redis.call('GET',KEYS[3])~=ARGV[1] then return 0 end
@@ -195,28 +201,38 @@ function rcAdminOtpCheck($id,$code) {
     return in_array($state,['verified','invalid','required','unprovisioned','reused','limited'],true)?$state:'error';
 }
 function authSecurityAdminLogin($db,$input) {
-    $username=$input['username']??'';$password=$input['password']??'';
-    if (!is_scalar($username) || !is_string($password) || (string)$username==='' || $password==='' || strlen((string)$username)>128 || strlen($password)>1024) {authSecurityAdminReply(false,'用户名或密码错误');return;}
-    $username=(string)$username;$guard=null;$ticket=null;
+    $guard=null;$ticket=null;$username='';
     try {
-        $guard=new PasswordAttemptGuard('admin');$ticket=$guard->begin($username,authSecurityIp($_SERVER));
+        require_once '/www/secure/rc-parts/admin-step-20261225.php';
+        $guard=new PasswordAttemptGuard('admin');
+        $step=new AdminLoginStep($guard->stepStore(),'rc',$input);
+        $username=$step->pending()?$step->name():($input['username']??'');
+        $password=$step->pending()?'':($input['password']??'');
+        if (!is_scalar($username) || !is_string($password) || (string)$username==='' || (!$step->pending() && $password==='') || strlen((string)$username)>128 || strlen($password)>1024) {authSecurityAdminReply(false,'用户名或密码错误');return;}
+        $username=(string)$username;
+        $ticket=$guard->begin($username,authSecurityIp($_SERVER));
         if (!$ticket['allowed']) {authSecurityLog('blocked',$username,['reason'=>$ticket['reason']]);authSecurityAdminReply(false,'登录尝试过于频繁，请稍后重试',[],['retry_after'=>$ticket['retry_after']]);return;}
         $c=$db->getConnection();
         $rows=authSecurityQuery($c,"SELECT au.id,au.role_id,au.username,au.password,au.account_type,CASE WHEN au.account_type='mcn' THEN COALESCE(mo.status,0) ELSE 1 END account_status FROM admin_users au LEFT JOIN mcn_organizations mo ON mo.id=au.mcn_id WHERE au.username=? LIMIT 2",[$username]);
         $user=count($rows)===1?$rows[0]:null;
         $dummy='$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
-        $valid=password_verify($password,$user['password']??$dummy);
+        $valid=$step->pending() ? $step->matches($user) : password_verify($password,$user['password']??$dummy);
         if (!$user || !$valid || (int)$user['account_status']!==1) {$guard->finish($ticket,false);authSecurityLog('failure',$username);authSecurityAdminReply(false,'用户名或密码错误');return;}
         if (!isset($user['role_id'])) throw new RuntimeException('Admin role unavailable');
         if ((int)$user['role_id']===1) {
-            $state=rcAdminOtpCheck($user['id'],$input['otp']??'');
+            if (!$step->pending()) {
+                if (!$guard->defer($ticket)) throw new RuntimeException('Login guard unavailable');
+                $step->issue($user);
+            }
+            $state=rcAdminOtpCheck($user['id'],$input['verification']??'');
             authSecurityLog('mfa_'.$state,$username,['admin_id'=>(int)$user['id']]);
             if ($state!=='verified') {
                 $guard->finish($ticket,false);
                 $messages=['invalid'=>'动态码错误，请核对账号和手机时间','required'=>'超级管理员必须输入六位动态码','unprovisioned'=>'请先联系运维领取独立绑定二维码','reused'=>'请等待下一组动态码','limited'=>'动态码错误次数过多，请稍后重试'];
-                authSecurityAdminReply(false,$messages[$state]??'动态码验证暂不可用，请稍后重试');return;
+                AdminLoginStep::reply($messages[$state]??'动态码验证暂不可用，请稍后重试',[],in_array($state,['invalid','reused','required'],true)?4601:4603);
             }
         }
+        if ($step->pending()) $step->consume();
         // Existing backend endpoints use one token per account. Keep it while any current session is valid.
         $account = [$user['id'], $user['password'], (int)$user['role_id']];
         authSecurityQuery(

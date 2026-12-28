@@ -77,7 +77,7 @@ function review_current_user(Database $db): ?array
            JOIN audit_review_users u ON u.id = s.reviewer_id
           WHERE s.token_hash = ? AND s.expires_at > NOW() AND u.status = 1
           LIMIT 1",
-        [hash('sha256', $rawToken)]
+        [review_session_digest($rawToken)]
     );
     return $rows[0] ?? null;
 }
@@ -101,26 +101,71 @@ function review_require_user(bool $json = false): array
     exit;
 }
 
-function review_start_session(Database $db, array $user): void
+// Review factors and RC administrator factors have independent ID spaces.
+function review_otp_state(int $id, string $code): string
 {
+    if ($id < 1 || !preg_match('/^[0-9]{6}$/D', $code)) return 'invalid';
+    $socket = @stream_socket_client('unix:///run/rc-review-mfa/check.sock', $errno, $errstr, 1);
+    if (!$socket) return 'offline';
+    try {
+        stream_set_timeout($socket, 2);
+        $request = json_encode(['id' => $id, 'code' => $code]) . "\n";
+        if (@fwrite($socket, $request) !== strlen($request)) return 'offline';
+        $result = @fgets($socket, 48);
+        if (!is_string($result) || substr($result, -1) !== "\n") return 'offline';
+        $state = trim($result);
+        return in_array($state, ['verified','invalid','required','unprovisioned','limited','reused'], true) ? $state : 'offline';
+    } finally {
+        fclose($socket);
+    }
+}
+
+function review_session_digest(string $raw): string
+{
+    // Sessions issued before reviewer MFA cannot authorize review or proxy requests.
+    return hash('sha256', 'rc-review-mfa-v1:' . $raw);
+}
+
+function review_start_session(Database $db, array $user, string $code, ?string &$result = null): string
+{
+    $id = (int)$user['id'];
+    $state = review_otp_state($id, $code);
+    $result = $state;
+    error_log(sprintf('[rc-review-mfa] reviewer=%d result=%s', $id, $state));
+    if ($state !== 'verified') {
+        $messages = [
+            'reused' => '该动态码已使用，请等待下一组。',
+            'limited' => '动态码错误次数过多，请稍后再试。',
+            'invalid' => '动态码错误，请核对审核账号和手机时间。',
+            'required' => '请输入当前审核账号的 6 位动态码。',
+            'unprovisioned' => '该审核账号尚未配置动态码，请联系管理员领取绑定卡。',
+        ];
+        return $messages[$state] ?? '动态码服务暂不可用，请稍后重试。';
+    }
+    $fresh = $db->query('SELECT id,username,rc_admin_username,kwx_admin_username,status FROM audit_review_users WHERE id = ? AND status = 1 AND BINARY password_hash = BINARY ? AND (locked_until IS NULL OR locked_until <= NOW()) LIMIT 1', [$id, $user['password_hash']]);
+    if (!$fresh || count($fresh)!==1) return '账号状态已变化，请重新登录。';
+    $user=$fresh[0];
+    review_issue_rc_admin_session($db, $user);
     $config = review_config();
     $days = max(1, (int)$config['session_days']);
     $rawToken = bin2hex(random_bytes(32));
     $expires = time() + $days * 86400;
 
     $db->query('DELETE FROM audit_review_sessions WHERE expires_at <= NOW()', [], true);
-    $db->query(
+    $saved = $db->query(
         'INSERT INTO audit_review_sessions (reviewer_id, token_hash, ip_address, user_agent, expires_at, created_at) VALUES (?, ?, ?, ?, FROM_UNIXTIME(?), NOW())',
         [
             (int)$user['id'],
-            hash('sha256', $rawToken),
-            review_client_ip(),
+            review_session_digest($rawToken),
+            (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
             substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250),
             $expires,
         ],
         true
     );
+    if ($saved !== 1) throw new RuntimeException('Review session write failed');
     review_set_cookie((string)$config['cookie_name'], $rawToken, $expires);
+    return '';
 }
 
 function review_has_column(Database $db, string $table, string $column): bool

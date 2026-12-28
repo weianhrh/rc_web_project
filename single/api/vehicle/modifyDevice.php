@@ -79,8 +79,8 @@ if (intval($deviceInfo[0]['is_banned']) === 1) {
 $oldImageDeviceInfo = findDeviceInformationById($database, (string)$old_image_device_serial);
 $resolvedFrontImage = null;
 
-// RC 保持原权限：仅 role_id == 1 可改图传
-if ((int)$role_id !== 1) {
+// RC 保持原权限：仅 role_id == 1/2 可改图传
+if (!in_array((int)$role_id, [1, 2], true)) {
     $image_device_serial = $old_image_device_serial;
     $bk_image_device_serial = $old_bk_image_device_serial;
 

@@ -14,6 +14,32 @@ function logMessage($message) {
     file_put_contents($logFile, $logEntry, FILE_APPEND); 
 } 
 
+// 设备绑定修改审计：使用已验证的后台身份，不记录会话凭证。
+function writeDeviceBindingChangeLog(array $operator, array $vehicle, string $field, $oldValue, $newValue): void
+{
+    try {
+        $record = [
+            'time' => date('Y-m-d H:i:s'),
+            'event' => 'binding_changed',
+            'serial_number' => (string)$vehicle['serial_number'],
+            'vehicle_id' => (int)$vehicle['id'],
+            'field' => $field,
+            'old_value' => $oldValue,
+            'new_value' => $newValue,
+            'admin_user_id' => isset($operator['id']) ? (int)$operator['id'] : null,
+            'admin_uid' => isset($operator['uid']) ? (string)$operator['uid'] : null,
+            'role_id' => isset($operator['role_id']) ? (int)$operator['role_id'] : null,
+            'remote_ip' => filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: ''
+        ];
+        $line = json_encode($record, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($line === false || @file_put_contents(__DIR__ . '/device_binding_change.log', $line . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
+            error_log('[rc-device-binding] unable to write device_binding_change.log');
+        }
+    } catch (Throwable $logError) {
+        error_log('[rc-device-binding] audit log write failed');
+    }
+}
+
 function logMessage_frozen($message) { 
     $logFile = __DIR__ . '/frozen_log.txt';  
     $timestamp = date('Y-m-d H:i:s'); 
@@ -141,12 +167,12 @@ $redisHelper->connect();
 $redisHelper->selectDb(1); // 使用1号数据库作为“封禁记录池”
 
 $session_token = $_COOKIE['session_token'] ?? null; 
-if (!defined('RC_AUDIT_USER') && (!$session_token)) { 
+if (!$session_token) { 
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或会话已过期', 'data' => []]); 
     exit; 
 } 
 
-$user = defined('RC_AUDIT_USER') ? RC_AUDIT_USER : $database->getUserBySessionToken($session_token); 
+$user = $database->getUserBySessionToken($session_token); 
 if (!$user || !$user['role_id']) { 
     echo json_encode(['code' => 1001, 'msg' => '用户未登录或无权访问', 'data' => []]); 
     exit; 
@@ -607,30 +633,105 @@ if (isset($input['ban'])) {
     exit; 
 } 
 
-if (isset($input['update_bind'])) { 
-    $serial_number = $input['serial_number']; 
-    if (!$serial_number) { 
-        echo json_encode(['code' => 1, 'msg' => '缺少车辆序列号', 'data' => []]); 
-        exit; 
-    } 
-    if (!$database->query("SELECT id FROM vehicles WHERE serial_number = ? AND {$activeVehicle}", [$serial_number])) {
-        echo json_encode(['code' => 1, 'msg' => '设备不存在或已删除', 'data' => []]);
+if (isset($input['update_bind'])) {
+    $serial_number = $input['serial_number'] ?? '';
+    if (!$serial_number) {
+        echo json_encode(['code' => 1, 'msg' => '缺少车辆序列号', 'data' => []]);
         exit;
     }
 
-    if (isset($input['bind_site'])) { 
-        $bind_site = $input['bind_site']; 
+    // 保留原接口的字段优先级、提交格式和响应格式。
+    if (isset($input['bind_site'])) {
+        $field = 'bind_site';
+        $newValue = $input['bind_site'];
+        $successMessage = '场地ID更新成功';
         $update_sql = "UPDATE vehicles SET bind_site = ? WHERE serial_number = ? AND {$activeVehicle}";
-        $database->query($update_sql, [$bind_site, $serial_number]); 
-        echo json_encode(['code' => 0, 'msg' => '场地ID更新成功', 'data' => ['serial_number' => $serial_number, 'bind_site' => $bind_site]]); 
-    } else if (isset($input['uid'])) { 
-        $uid = $input['uid']; 
+    } else if (isset($input['uid'])) {
+        $field = 'uid';
+        $newValue = $input['uid'];
+        $successMessage = '用户ID更新成功';
         $update_sql = "UPDATE vehicles SET uid = ? WHERE serial_number = ? AND {$activeVehicle}";
-        $database->query($update_sql, [$uid, $serial_number]); 
-        echo json_encode(['code' => 0, 'msg' => '用户ID更新成功', 'data' => ['serial_number' => $serial_number, 'uid' => $uid]]); 
-    } 
-    exit; 
-} 
+    } else {
+        exit;
+    }
+
+    $connection = $database->getConnection();
+    $transactionStarted = false;
+    try {
+        // 锁定当前设备行，保证日志中的原值与本次更新对应。
+        if (!$connection->begin_transaction()) {
+            throw new RuntimeException('无法开始设备绑定修改事务');
+        }
+        $transactionStarted = true;
+
+        $previousRows = $database->query(
+            "SELECT id, serial_number, uid, bind_site FROM vehicles WHERE serial_number = ? AND {$activeVehicle} FOR UPDATE",
+            [$serial_number]
+        );
+        if ($previousRows === false) {
+            throw new RuntimeException('查询原设备绑定失败');
+        }
+        if (!$previousRows) {
+            $connection->rollback();
+            $transactionStarted = false;
+            echo json_encode(['code' => 1, 'msg' => '设备不存在或已删除', 'data' => []]);
+            exit;
+        }
+
+        // 写操作须使用数据库封装的写入模式，检查执行是否成功；0 行代表值未变化。
+        $affectedRows = $database->query($update_sql, [$newValue, $serial_number], true);
+        if ($affectedRows === false) {
+            throw new RuntimeException('更新设备绑定失败');
+        }
+
+        // 读取数据库实际保存值，避免空 UID、数值转换等造成日志与数据库不一致。
+        $currentRows = $database->query(
+            "SELECT id, serial_number, uid, bind_site FROM vehicles WHERE serial_number = ? AND {$activeVehicle} FOR UPDATE",
+            [$serial_number]
+        );
+        if ($currentRows === false || count($currentRows) !== count($previousRows)) {
+            throw new RuntimeException('核对修改后的设备绑定失败');
+        }
+        $currentById = [];
+        foreach ($currentRows as $currentRow) {
+            $currentById[(string)$currentRow['id']] = $currentRow;
+        }
+        $changes = [];
+        foreach ($previousRows as $previousRow) {
+            $id = (string)$previousRow['id'];
+            if (!isset($currentById[$id])) {
+                throw new RuntimeException('设备记录已变化');
+            }
+            $actualValue = $currentById[$id][$field];
+            if ($previousRow[$field] !== $actualValue) {
+                $changes[] = [$previousRow, $previousRow[$field], $actualValue];
+            }
+        }
+
+        if (!$connection->commit()) {
+            throw new RuntimeException('提交设备绑定修改失败');
+        }
+        $transactionStarted = false;
+
+        // 只有数据库提交成功且值实际变化时才追加日志；日志写入失败不把已提交的修改误报为失败。
+        foreach ($changes as $change) {
+            writeDeviceBindingChangeLog($user, $change[0], $field, $change[1], $change[2]);
+        }
+
+        echo json_encode(['code' => 0, 'msg' => $successMessage, 'data' => ['serial_number' => $serial_number, $field => $newValue]]);
+    } catch (Throwable $e) {
+        if ($transactionStarted) {
+            try {
+                $connection->rollback();
+            } catch (Throwable $rollbackError) {
+                error_log('[rc-device-binding] transaction rollback failed');
+            }
+        }
+        error_log('[rc-device-binding] device binding update failed');
+        echo json_encode(['code' => 1, 'msg' => '更新设备绑定失败，请稍后重试', 'data' => []]);
+    }
+    exit;
+}
 
 if (isset($_GET['get_vehicles'])) {
     header('Cache-Control: no-store');

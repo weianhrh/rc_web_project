@@ -5,7 +5,7 @@ $config = review_config();
 $token = (string)($_COOKIE[$config['cookie_name']] ?? '');
 if ($token !== '') {
     $db = review_db();
-    $db->query('DELETE FROM audit_review_sessions WHERE token_hash = ?', [hash('sha256', $token)], true);
+    $db->query('DELETE FROM audit_review_sessions WHERE token_hash = ?', [review_session_digest($token)], true);
     $db->close();
 }
 review_clear_cookie((string)$config['cookie_name'], true);
