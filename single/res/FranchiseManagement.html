@@ -239,6 +239,12 @@
             display: none;
         }
 
+        .modal-content{width:min(540px,calc(100% - 32px));margin:5vh auto;box-sizing:border-box}
+        #add-form .pricing-item{margin:10px 0;padding:10px;box-sizing:border-box}
+        #add-form .edit-input{box-sizing:border-box;min-height:38px}
+        #add-form [hidden]{display:none!important}
+        #rc-role-note{font-size:13px;line-height:1.6;margin:6px 0;color:#425672}
+        .edit-btn:disabled{cursor:default;opacity:.6}
     </style> 
     <script src="../../assets/translator/lang-boot.js"
             data-base="../../assets/translator/"            
@@ -247,7 +253,22 @@
     <script> 
         document.addEventListener('DOMContentLoaded', function () { 
             // 模式：add / edit
-            let formMode = 'add';
+            let formMode = 'add', canManage=false, allRoles=[];
+            const note=document.getElementById('rc-role-note');
+            function switchRoles(current){
+                const allowed=current ? (canManage && [3,4].includes(current)?[3,4]:[current]) : (canManage?[3,4]:[4]);
+                roleSelect.replaceChildren();
+                for(const r of allRoles) if(allowed.includes(Number(r.id)))roleSelect.add(new Option(Number(r.id)===3?'加盟商（代理商）':r.role_name,String(r.id)));
+                roleSelect.value=String(current||allowed[0]);
+                describe();
+            }
+            function describe(){
+                const creating=formMode==='add', franchise=roleSelect.value==='3';
+                note.textContent=franchise?(creating?'新建加盟商须指定一个场地和有效 UID，密码至少 12 位，包含字母和数字。提交后验证超管动态码。':'一个加盟商只绑定一个场地。保存角色或场地变更需验证超管动态码，目标账号需重新登录。'):
+                    (roleSelect.value==='4'?'主播须选择本人所属的一个场地。':'此处不能变更管理员角色。');
+                passwordInput.minLength=creating&&franchise?12:(creating?1:8);
+                uidInput.required=venueSelect.required=['3','4'].includes(roleSelect.value);
+            }
 
             const venueSelect   = document.getElementById('venue-select');   
             const roleSelect    = document.getElementById('role-select');   
@@ -292,18 +313,8 @@
                 emptySearch.hidden = hasMatches || !(username || venueId || venueName || uid);
             }
  
-            // 用户名变化：仅在新增模式下自动生成密码
-            usernameInput.addEventListener('input', function () {
-                if (formMode !== 'add') return;
-
-                const phone = this.value;
-                if (/^\d{11}$/.test(phone)) {
-                    passwordInput.value = phone.slice(-6);
-                } else {
-                    passwordInput.value = '';
-                }
-            });
-
+            addBtn.disabled=true;
+            function ready(){addBtn.disabled=!(allRoles.length && venueSelect.options.length);}
             // 勾选「本次不修改密码」 -> 控制密码输入框显隐
             keepPwCheckbox.addEventListener('change', function () {
                 if (this.checked) {
@@ -341,6 +352,8 @@
             .then(response => response.json())   
             .then(data => { 
                 if (data.code === 200) { 
+                    canManage=data.franchise_write===true;
+                    addBtn.textContent=canManage?'添加加盟商 / 主播':'添加主播';
                     const users = data.data;   
                     users.forEach(item => { 
                         const pricingItem = document.createElement('div');   
@@ -357,8 +370,8 @@
                             <div class="label">用户名</div> 
                             <div class="value">${esc(item.username)}</div>   
 
-                            <div class="label">权限角色ID</div> 
-                            <div class="value">${esc(item.role_id)}</div>   
+                            <div class="label">权限角色</div> 
+                            <div class="value">${esc(item.account_type==='mcn'?'MCN 机构':({1:'超级管理员',2:'管理员',3:'加盟商',4:'主播'})[item.role_id]||item.role_id)}</div>   
 
                             <div class="label">场地名称</div> 
                             <div class="value">${esc(item.venue_name)}</div>   
@@ -387,6 +400,11 @@
                                 >编辑</button>
                             </div>
                         `; 
+                        const editButton = pricingItem.querySelector('.edit-btn');
+                        if(item.account_type==='mcn'||Number(item.id)===206||(!canManage && Number(item.role_id)!==4)){
+                            editButton.disabled=true;
+                            editButton.textContent=item.account_type==='mcn'?'请到 MCN 管理':'仅查看';
+                        }
                         container.appendChild(pricingItem);   
                     }); 
 
@@ -414,7 +432,7 @@
                             }); 
                                                      // ✅ 默认选中最新场地
                             if (venues.length > 0) {
-                                venueSelect.value = String(venues[0].id);
+                                venueSelect.value = String(venues[0].id);ready();
                              }
                         } else { 
                             console.error(venueData.msg);   
@@ -435,15 +453,8 @@
                     .then(response => response.json())   
                     .then(roleData => { 
                         if (roleData.code === 200) { 
-                            const roles = roleData.data;   
-                            roles.forEach(item => { 
-                                const option = document.createElement('option');   
-                                option.value = item.id;   
-                                option.textContent = item.role_name;   
-                                roleSelect.appendChild(option);   
-                            }); 
-                             // ✅ 默认选中代理商（假设 id = 3）
-                             roleSelect.value = '3';
+                            allRoles=roleData.data;
+                            switchRoles(0);ready();
                         } else { 
                             console.error(roleData.msg);   
                         } 
@@ -471,15 +482,11 @@
     passwordInput.value = '';
     uidInput.value = '';
 
-    // 再保险设一次默认
-    if (roleSelect.options.length > 0) {
-        roleSelect.value = '3';  // 代理商
-    }
-    if (venueSelect.options.length > 0) {
-        // 选第一个 option（你前面已经把 venues 按 id 倒序排了）
-        venueSelect.value = venueSelect.options[0].value;
-    }
-
+    switchRoles(0);
+    document.querySelector('#add-modal h2').textContent='新建账号';
+    if(!venueSelect.querySelector('option[value=""]'))venueSelect.add(new Option('请选择所属场地',''),0);
+    venueSelect.value='';
+    addForm.dataset.revision='';
     keepPwWrap.style.display = 'none';
     keepPwCheckbox.checked = false;
     pwInputWrap.style.display = 'block';
@@ -490,12 +497,12 @@
 
  
             closeBtn.onclick = function () { 
-                modal.style.display = "none"; 
+                resetStep();passwordInput.value="";modal.style.display = "none"; 
             }; 
  
             window.onclick = function (event) { 
                 if (event.target === modal) { 
-                    modal.style.display = "none"; 
+                    resetStep();passwordInput.value="";modal.style.display = "none"; 
                 } 
             }; 
 
@@ -521,7 +528,8 @@
                 passwordInput.value  = ''; // 不回显旧密码
                 uidInput.value       = uid || '';
 
-                roleSelect.value  = role_id || '';
+                switchRoles(Number(role_id));
+                document.querySelector('#add-modal h2').textContent='编辑账号和绑定场地';
                 if (!venue_id && !venueSelect.querySelector('option[value=""]')) venueSelect.add(new Option('未绑定',''));
                 venueSelect.value = venue_id || '';
                 if (venueSelect.value !== (venue_id || '') || roleSelect.value !== role_id) {
@@ -563,8 +571,8 @@
                     if (keepPwCheckbox.checked) formData.set('password','');
                     else if (!passwordInput.value) { hint.textContent='请填写新密码或选择本次不修改密码';return; }
                     formData.set('revision',addForm.dataset.revision || '');
-                    if (!otpBox.hidden) formData.set('otp',otpInput.value.trim());
                 }
+                if (!otpBox.hidden) formData.set('otp',otpInput.value.trim());
                 const opened=addForm.dataset.opened;
                 submit.disabled=true;
                 try {
@@ -577,7 +585,7 @@
                     if (data.code===0) {
                         alert(data.msg || '已保存');
                         location.reload();
-                    } else if (edit && data.code===1201) {
+                    } else if (data.code===1201) {
                         otpBox.hidden=false;
                         otpInput.required=true;
                         hint.textContent=data.msg;
@@ -597,12 +605,12 @@
             };
 
             roleSelect.addEventListener('change', function() { 
-                const selectedRoleId = this.value;  
+                resetStep();describe();  
 
             }); 
  
             venueSelect.addEventListener('change', function() { 
-                const selectedVenueId = this.value;  
+                resetStep();  
 
             }); 
 
@@ -616,7 +624,7 @@
             <div class="card-title">
                 <div>加盟管理</div>
                 <div class="right-buttons">
-                    <button id="add-btn" class="add-btn">添加</button> 
+                    <button disabled id="add-btn" class="add-btn">添加</button> 
                     <button id="apply-btn" class="add-btn" onclick="window.location.href='FranchiseList.html'" style="position: relative;">
                         加盟申请
                         <span id="franchise-count" class="badge" style="display:none;">0</span>
@@ -675,7 +683,8 @@
                 
                 <div class="pricing-item"> 
                     <div class="label">权限角色</div> 
-                    <select id="role-select" name="role" class="edit-input"></select> 
+                    <select id="role-select" name="role" class="edit-input" required></select>
+                    <p id="rc-role-note" aria-live="polite"></p> 
                 </div> 
 
                 <div class="pricing-item"> 

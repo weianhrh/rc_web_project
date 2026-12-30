@@ -30,13 +30,21 @@ if (!in_array((int)$role_id, [1, 2], true)) {
 
 // 获取请求方法
 $method = $_SERVER['REQUEST_METHOD'];
+$canFranchise = (int)$role_id===1 && (int)$user['id']!==206 &&
+    ($user['account_type']??'')==='single' && empty($user['mcn_id']) &&
+    !defined('RC_JOINT_REVIEW') && !defined('KWX_JOINT_REVIEW');
 
 if ($method === 'POST') {
     // 获取 action 参数
     $action = $_POST['action'] ?? '';
 
     // ===== 1) 新增用户 =====
-    if ($action === 'adduser') {
+    $createFranchise = $action==='adduser' && ($_POST['role']??'')==='3';
+    if ($action === 'adduser' && !$createFranchise) {
+        if (($_POST['role']??'')!=='4') {
+            echo json_encode(['code'=>1003,'msg'=>'此处仅可新增加盟商或主播','data'=>[]],JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         // 获取请求参数
         $username = $_POST['username'] ?? '';
         $password = $_POST['password'] ?? '';
@@ -134,7 +142,7 @@ if ($method === 'POST') {
             echo json_encode(['code'=>1,'msg'=>$msg,'data'=>[]],JSON_UNESCAPED_UNICODE);
             exit;
         }
-    } elseif ($action === 'updateuser') {
+    } elseif ($action === 'updateuser' || $createFranchise) {
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
         require_once __DIR__.'/../AuthSecurity.php';
@@ -146,17 +154,26 @@ if ($method === 'POST') {
             || ($_SERVER['HTTP_X_RC_EDIT']??'')!=='1') {
             $reply(1003,'请从 RC 后台刷新账号管理页面后再提交');
         }
-        foreach (['id','revision','role','username','uid','venue_id'] as $field) {
+        if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') $reply(1003,'请从安全登录页提交。');
+        if (($createFranchise || ($_POST['role']??'')==='3') && !$canFranchise) $reply(1003,'只有超级管理员可以操作加盟商。');
+        $keys=$createFranchise?['role','username','uid','venue_id']:['id','revision','role','username','uid','venue_id'];
+        foreach ($keys as $field) {
             if (!isset($_POST[$field]) || !is_string($_POST[$field])) $reply(1,'编辑资料不完整，请刷新后重试');
         }
         $pw=$_POST['password']??'';
         $otp=$_POST['otp']??'';
         if (!is_string($pw) || !is_string($otp) || strlen($otp)>6) $reply(1,'输入格式无效');
+        if ($createFranchise && (strlen($pw)<12 || trim($pw)!==$pw || !preg_match('/[a-zA-Z]/',$pw)
+            || !preg_match('/[0-9]/',$pw) || $pw===$_POST['username'])) {
+            $reply(1,'请设置至少 12 位、包含字母和数字的独立密码，首尾不留空格。');
+        }
         if ($pw!=='' && (strlen($pw)<8 || strlen($pw)>72 || strpos($pw,chr(0))!==false)) {
             $reply(1,'新密码长度须为 8 至 72 字节');
         }
         $request=['actor'=>(int)$user['id'],'proof'=>hash('sha256',$session_token),'otp'=>$otp];
-        foreach (['id','revision','role','username','uid','venue_id'] as $key) $request[$key]=$_POST[$key];
+        $request['operation']=$createFranchise?'create_franchise':'edit';
+        $request['peer']=authSecurityIp($_SERVER);
+        foreach ($keys as $key) $request[$key]=$_POST[$key];
         if ($pw!=='') {
             $request['pw']=password_hash($pw,PASSWORD_BCRYPT,['cost'=>10]);
             if (!$request['pw']) $reply(500,'密码处理失败，请重试');
@@ -200,7 +217,7 @@ if ($method === 'POST') {
                 }
             }
 
-            echo json_encode(['code' => 200, 'msg' => '数据加载成功', 'data' => $list]);
+            echo json_encode(['code' => 200, 'msg' => '数据加载成功', 'data' => $list, 'franchise_write'=>$canFranchise]);
         } catch (Exception $e) {
             echo json_encode(['code' => 500, 'msg' => '读取失败，请刷新后重试', 'data' => []]);
         }
