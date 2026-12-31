@@ -1,5 +1,8 @@
 <?php
-require_once '../Database.php';
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/PromotionLedger.php';
+date_default_timezone_set('Asia/Shanghai');
+header('Cache-Control: no-store');
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -73,18 +76,6 @@ function buildLogList($rows) {
     return $list;
 }
 
-function makeSettlementNo($venueId) {
-    return 'PRS' . date('YmdHis') . sprintf('%04d', (int)$venueId) . mt_rand(1000, 9999);
-}
-
-function bindDynamicParams($stmt, $types, $values) {
-    $refs = [$types];
-    foreach ($values as $key => $value) {
-        $refs[] = &$values[$key];
-    }
-    return call_user_func_array([$stmt, 'bind_param'], $refs);
-}
-
 $database = new Database();
 $conn = $database->getConnection();
 $transactionStarted = false;
@@ -110,6 +101,16 @@ try {
     $params = bodyParams();
     if (!empty($params['action'])) {
         $action = $params['action'];
+    }
+
+    $available = rcPromoSource('pending');
+    if (in_array($action, ['create_settlement','mark_exception'], true)) {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' ||
+            ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest' ||
+            (isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE'] !== 'same-origin')) {
+            jsonOut(403, '请从后台页面操作');
+        }
+        rcPromoCheckTables($database);
     }
 
     if ($action === 'summary') {
@@ -144,11 +145,12 @@ try {
                 pv.venue_name AS promotion_venue_name,
                 COUNT(*) AS order_count,
                 COUNT(DISTINCT vpr.invitee_uid) AS invitee_count,
+                MAX(vpr.id) AS last_log_id,
                 MIN(vpr.reward_date) AS start_date,
                 MAX(vpr.reward_date) AS end_date,
                 ROUND(COALESCE(SUM(vpr.order_amount), 0), 2) AS order_amount,
                 ROUND(COALESCE(SUM(vpr.reward_amount), 0), 2) AS reward_amount
-             FROM venue_promotion_reward_logs vpr
+             FROM {$available} vpr
              LEFT JOIN venues pv ON pv.id = vpr.promotion_venue_id
              WHERE {$where}
              GROUP BY vpr.promotion_venue_id, pv.venue_name
@@ -166,7 +168,7 @@ try {
                 COUNT(DISTINCT promotion_venue_id) AS venue_count,
                 ROUND(COALESCE(SUM(order_amount), 0), 2) AS order_amount,
                 ROUND(COALESCE(SUM(reward_amount), 0), 2) AS reward_amount
-             FROM venue_promotion_reward_logs vpr
+             FROM {$available} vpr
              WHERE {$where}",
             $bind
         );
@@ -216,7 +218,7 @@ try {
                 pv.venue_name AS promotion_venue_name,
                 cv.venue_name AS consumer_venue_name,
                 u.nickname AS invitee_nickname
-             FROM venue_promotion_reward_logs vpr
+             FROM {$available} vpr
              LEFT JOIN venues pv ON pv.id = vpr.promotion_venue_id
              LEFT JOIN venues cv ON cv.id = vpr.consumer_venue_id
              LEFT JOIN users u ON u.uid = vpr.invitee_uid
@@ -334,92 +336,33 @@ try {
             jsonOut(400, '开始日期不能大于结束日期');
         }
 
+        if (($params['paid_offline'] ?? false) !== true) {
+            jsonOut(400, '此入口仅用于已在线下完成打款的补录，请刷新页面并确认');
+        }
+        $expected = $params['expected'] ?? [];
+        if (!is_array($expected)) jsonOut(400, '请重新查询待结算记录');
+        sort($venueIds, SORT_NUMERIC);
         $created = [];
         $skipped = [];
-        $database->beginTransaction();
+        if (!$conn->begin_transaction()) throw new RuntimeException('Begin failed');
         $transactionStarted = true;
-
         foreach ($venueIds as $venueId) {
-            $summaryRows = $database->query(
-                "SELECT
-                    COUNT(*) AS order_count,
-                    MIN(reward_date) AS start_date,
-                    MAX(reward_date) AS end_date,
-                    ROUND(COALESCE(SUM(order_amount), 0), 2) AS order_amount,
-                    ROUND(COALESCE(SUM(reward_amount), 0), 2) AS reward_amount
-                 FROM venue_promotion_reward_logs
-                 WHERE promotion_venue_id = ?
-                   AND reward_status = 'pending'
-                   AND reward_date >= ?
-                   AND reward_date <= ?",
-                [$venueId, $startDate, $endDate]
-            );
-            if ($summaryRows === false || count($summaryRows) === 0) {
-                throw new Exception('查询待结算汇总失败');
-            }
-            $orderCount = (int)$summaryRows[0]['order_count'];
-            if ($orderCount <= 0) {
-                $skipped[] = ['venue_id' => $venueId, 'reason' => '无待结算记录'];
+            $rows = rcPromoAvailableRows($database, $venueId, $endDate, $startDate, true);
+            if (!$rows) {
+                $skipped[] = ['venue_id'=>$venueId, 'reason'=>'已无可补录明细'];
                 continue;
             }
-
-            $settlementNo = makeSettlementNo($venueId);
-            $stmt = $conn->prepare(
-                "INSERT INTO venue_promotion_reward_settlements
-                    (settlement_no, promotion_venue_id, settlement_start_date, settlement_end_date, order_count, order_amount, reward_amount, settlement_status, operator_uid, settled_at, remark, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'settled', ?, NOW(), ?, NOW(), NOW())"
-            );
-            if (!$stmt) {
-                throw new Exception('创建结算批次预处理失败：' . $conn->error);
+            $t = rcPromoTotals($rows);
+            $shown = $expected[$venueId] ?? [];
+            if ((int)($shown['count'] ?? -1) !== count($rows)
+                || (string)($shown['last'] ?? '') !== (string)max(array_column($rows,'id'))
+                || rcPromoCents($shown['amount'] ?? '') !== rcPromoCents($t['reward_amount'])
+                || rcPromoCents($shown['orders'] ?? '') !== rcPromoCents($t['order_amount'])) {
+                throw new DomainException("场地 {$venueId} 的明细有变化，请刷新核对后再补录", 409);
             }
-            $settlementStartDate = (string)$summaryRows[0]['start_date'];
-            $settlementEndDate = (string)$summaryRows[0]['end_date'];
-            $orderAmount = (float)$summaryRows[0]['order_amount'];
-            $rewardAmount = (float)$summaryRows[0]['reward_amount'];
-            $stmt->bind_param('sissiddis', $settlementNo, $venueId, $settlementStartDate, $settlementEndDate, $orderCount, $orderAmount, $rewardAmount, $operatorUid, $remark);
-            if (!$stmt->execute()) {
-                throw new Exception('创建结算批次失败：' . $stmt->error);
-            }
-            $batchId = $stmt->insert_id;
-            $stmt->close();
-
-            $stmt = $conn->prepare(
-                "UPDATE venue_promotion_reward_logs
-                 SET reward_status = 'settled',
-                     settlement_batch_id = ?,
-                     settled_at = NOW(),
-                     operator_uid = ?,
-                     remark = CASE WHEN ? = '' THEN remark ELSE ? END
-                 WHERE promotion_venue_id = ?
-                   AND reward_status = 'pending'
-                   AND reward_date >= ?
-                   AND reward_date <= ?"
-            );
-            if (!$stmt) {
-                throw new Exception('更新推广收益明细预处理失败：' . $conn->error);
-            }
-            $stmt->bind_param('iississ', $batchId, $operatorUid, $remark, $remark, $venueId, $startDate, $endDate);
-            if (!$stmt->execute()) {
-                throw new Exception('更新推广收益明细失败：' . $stmt->error);
-            }
-            $updatedRows = $stmt->affected_rows;
-            $stmt->close();
-
-            if ($updatedRows !== $orderCount) {
-                throw new Exception("结算批次 {$batchId} 明细数量异常，预期 {$orderCount}，实际 {$updatedRows}");
-            }
-
-            $created[] = [
-                'batch_id' => $batchId,
-                'settlement_no' => $settlementNo,
-                'venue_id' => $venueId,
-                'order_count' => $orderCount,
-                'order_amount' => number_format($orderAmount, 2, '.', ''),
-                'reward_amount' => number_format($rewardAmount, 2, '.', ''),
-            ];
+            $created[] = rcPromoSettleLocked($database, $venueId, $operatorUid, $rows, $remark);
         }
-
-        $database->commit();
+        if (!$conn->commit()) throw new RuntimeException('Commit failed');
         $transactionStarted = false;
         jsonOut(200, '结算批次生成完成', ['created' => $created, 'skipped' => $skipped]);
     }
@@ -439,29 +382,22 @@ try {
         }
 
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $types = str_repeat('i', count($ids));
-        $database->beginTransaction();
+        if (!$conn->begin_transaction()) throw new RuntimeException('Begin failed');
         $transactionStarted = true;
-        $sql = "UPDATE venue_promotion_reward_logs
+        $editable = rcPromoQuery($database, "SELECT l.id FROM venue_promotion_reward_logs l
+            LEFT JOIN rc_promo_withdrawal_items i ON i.log_id=l.id AND i.active=1
+            WHERE l.id IN ({$placeholders}) AND l.reward_status IN ('pending','frozen')
+                AND i.log_id IS NULL FOR UPDATE", $ids);
+        if (count($editable) !== count($ids)) {
+            throw new DomainException('明细已被申请、结算或变更，请刷新。需处理申请中的收益时，请先驳回未打款的申请', 409);
+        }
+        $affectedRows = $database->query("UPDATE venue_promotion_reward_logs
                 SET reward_status = ?,
                     cancelled_at = CASE WHEN ? = 'cancelled' THEN NOW() ELSE cancelled_at END,
-                    operator_uid = ?,
-                    remark = ?
-                WHERE id IN ({$placeholders})
-                  AND reward_status IN ('pending', 'frozen')";
-        $stmt = $conn->prepare($sql);
-        if (!$stmt) {
-            throw new Exception('异常处理预处理失败：' . $conn->error);
-        }
-        $bindTypes = 'ssis' . $types;
-        $bindValues = array_merge([$targetStatus, $targetStatus, $operatorUid, $remark], $ids);
-        bindDynamicParams($stmt, $bindTypes, $bindValues);
-        if (!$stmt->execute()) {
-            throw new Exception('异常处理失败：' . $stmt->error);
-        }
-        $affectedRows = $stmt->affected_rows;
-        $stmt->close();
-        $database->commit();
+                    operator_uid = ?, remark = ?
+                WHERE id IN ({$placeholders}) AND reward_status IN ('pending', 'frozen')",
+                array_merge([$targetStatus,$targetStatus,$operatorUid,$remark], $ids), true);
+        if ($affectedRows === false || !$conn->commit()) throw new RuntimeException('Update failed');
         $transactionStarted = false;
         jsonOut(200, '异常处理完成', ['affected_rows' => $affectedRows]);
     }
@@ -475,7 +411,8 @@ try {
         }
     }
     error_log('PromotionRewardSettlementAdmin error: ' . $e->getMessage());
-    jsonOut(500, '服务器内部错误：' . $e->getMessage());
+    if ($e instanceof DomainException) jsonOut($e->getCode(), $e->getMessage());
+    jsonOut(500, '操作未确认，请刷新并核对批次');
 } finally {
     $database->close();
 }

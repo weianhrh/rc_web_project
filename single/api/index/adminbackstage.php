@@ -165,19 +165,16 @@ if (in_array($role_id, [1, 2], true)) {
 // 待审核提现
 if (in_array($role_id, [1, 2], true)) {
     $PendingwithdrawalapprovalSql = "
-        SELECT COUNT(*) AS total_count
-        FROM withdrawal_requests
-        WHERE payout_status = 0
+        SELECT (SELECT COUNT(*) FROM withdrawal_requests WHERE payout_status=0)
+             + (SELECT COUNT(*) FROM rc_promo_withdrawals WHERE status IN ('pending','approved')) AS total_count
     ";
     $totalPendingwithdrawalapproval = $database->query($PendingwithdrawalapprovalSql);
 } else {
     $PendingwithdrawalapprovalSql = "
-        SELECT COUNT(*) AS total_count
-        FROM withdrawal_requests
-        WHERE payout_status = 0
-          AND venue_id = ?
+        SELECT (SELECT COUNT(*) FROM withdrawal_requests WHERE payout_status=0 AND venue_id=?)
+             + (SELECT COUNT(*) FROM rc_promo_withdrawals WHERE status IN ('pending','approved') AND venue_id=?) AS total_count
     ";
-    $totalPendingwithdrawalapproval = $database->query($PendingwithdrawalapprovalSql, [$venue_id]);
+    $totalPendingwithdrawalapproval = $database->query($PendingwithdrawalapprovalSql, [$venue_id, $venue_id]);
 }
 
 // 申诉数

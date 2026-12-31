@@ -1,6 +1,6 @@
 <?php
-require_once '../Database.php';   // 确保路径正确
-require_once __DIR__ . '/../venue/IncomeRevenueChannels.php';
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/../venue/PerformanceIncome.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
@@ -91,6 +91,9 @@ if ($venue_id) {
 
 $venueList = $database->query($venueSql, $venueParams);
 
+if ($venueList === false) {
+    out_json(500, '场地列表读取失败，请稍后重试');
+}
 $venueMap = [];
 foreach ($venueList as $venue) {
     $venueMap[$venue['id']] = [
@@ -106,8 +109,9 @@ foreach ($venueList as $venue) {
         // A source-channel subtotal already included in driving income.
         'trafficPromotionAmount' => '0.00',
 
-        // 礼物收入：gift_orders 金币 / 10 * 60%
+        // 礼物收入只统计已完成的金币礼物，10 金币折 1 元，场地分成 60%。
         'giftIncome' => '0.00',
+        'goldGiftIncome' => '0.00',
 
         // 总收入：驾驶收入 + 礼物收入
         'totalPayment' => '0.00',
@@ -131,23 +135,6 @@ if (empty($venueMap)) {
     exit;
 }
 
-// 批量查订单数
-$orderSql = "
-    SELECT reservation_id, COUNT(*) AS order_count
-    FROM orders
-    WHERE end_time >= ?
-      AND end_time < ?
-    GROUP BY reservation_id
-";
-$orderRows = $database->query($orderSql, [$date, $dateEnd]);
-
-foreach ($orderRows as $row) {
-    $rid = $row['reservation_id'];
-    if (isset($venueMap[$rid])) {
-        $venueMap[$rid]['orderCount'] = (int)$row['order_count'];
-    }
-}
-
 // 批量查预约数
 $reservationSql = "
     SELECT reservation_id, COUNT(*) AS reservation_count
@@ -158,6 +145,9 @@ $reservationSql = "
 ";
 $reservationRows = $database->query($reservationSql, [$date, $dateEnd]);
 
+if ($reservationRows === false) {
+    out_json(500, '预约数据读取失败，请稍后重试');
+}
 foreach ($reservationRows as $row) {
     $rid = $row['reservation_id'];
     if (isset($venueMap[$rid])) {
@@ -165,50 +155,20 @@ foreach ($reservationRows as $row) {
     }
 }
 
-// 批量查驾驶收入：orders 表
-$trafficOrderSql = incomeTrafficOrderSql();
-$paymentSql = "
-    SELECT reservation_id, COALESCE(SUM(payment_amount), 0) AS drive_income,
-           COALESCE(SUM(CASE WHEN o.status = '已完成' AND $trafficOrderSql
-                             THEN o.payment_amount ELSE 0 END), 0) AS traffic_amount
-    FROM orders o
-    WHERE end_time >= ?
-      AND end_time < ?
-      AND pays_type != '能量'
-    GROUP BY reservation_id
-";
-$paymentRows = $database->query($paymentSql, [$date, $dateEnd]);
-if ($paymentRows === false) {
+// 订单数与驾驶收入采用同一筛选条件。推广渠道金额已包含在驾驶收入中。
+$rows = rcPerformanceRows($database, 'rank', $venue_id ?: null, $date, $dateEnd);
+if ($rows === false) {
     out_json(500, '业绩金额读取失败，请稍后重试');
 }
-
-foreach ($paymentRows as $row) {
-    $rid = $row['reservation_id'];
-    if (isset($venueMap[$rid])) {
-        $driveIncome = (float)$row['drive_income'];
-        $venueMap[$rid]['driveIncome'] = number_format($driveIncome, 2, '.', '');
-        $venueMap[$rid]['trafficPromotionAmount'] = number_format((float)$row['traffic_amount'], 2, '.', '');
-    }
-}
-
-// 批量查礼物收入：gift_orders 金币 / 10 * 60%
-// 用 send_time >= ? AND send_time < ?，避免 DATE(send_time) 导致索引失效
-$giftSql = "
-    SELECT reservation_id, COALESCE(SUM(payment_amount) / 10 * 0.6, 0) AS gift_income
-    FROM gift_orders
-    WHERE send_time >= ?
-      AND send_time < ?
-      AND status = '已完成'
-    GROUP BY reservation_id
-";
-$giftRows = $database->query($giftSql, [$date, $dateEnd]);
-
-foreach ($giftRows as $row) {
-    $rid = $row['reservation_id'];
-    if (isset($venueMap[$rid])) {
-        $giftIncome = (float)$row['gift_income'];
-        $venueMap[$rid]['giftIncome'] = number_format($giftIncome, 2, '.', '');
-    }
+foreach ($rows as $row) {
+    $rid = $row['label'];
+    if (!isset($venueMap[$rid])) continue;
+    $venueMap[$rid]['orderCount'] = (int)$row['order_count'];
+    $venueMap[$rid]['driveIncome'] = number_format((float)$row['drive_income'], 2, '.', '');
+    $venueMap[$rid]['trafficPromotionAmount'] = number_format((float)$row['traffic_amount'], 2, '.', '');
+    $venueMap[$rid]['goldGiftIncome'] = number_format((float)$row['gold_gift_income'], 2, '.', '');
+    $venueMap[$rid]['giftIncome'] = number_format((float)$row['gift_income'], 2, '.', '');
+    $venueMap[$rid]['totalPayment'] = number_format((float)$row['total'], 2, '.', '');
 }
 
 // 计算每个场地总收入：驾驶收入 + 礼物收入，同时计算三种累计合计
@@ -220,9 +180,7 @@ $totalTrafficPromotionAmount = 0.0;
 foreach ($venueMap as $rid => $venue) {
     $driveIncome = (float)$venue['driveIncome'];
     $giftIncome  = (float)$venue['giftIncome'];
-    $totalPayment = $driveIncome + $giftIncome;
-
-    $venueMap[$rid]['totalPayment'] = number_format($totalPayment, 2, '.', '');
+    $totalPayment = (float)$venue['totalPayment'];
 
     $totalDriveIncome += $driveIncome;
     $totalGiftIncome += $giftIncome;

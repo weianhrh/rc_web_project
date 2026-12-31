@@ -1825,7 +1825,20 @@ Promise.all([
   if (isVenue126Anchor) {
     finalNavData = finalNavData.filter(item => venue126AnchorNavIds.has(item.id));
   }
-  // 渲染过滤后的菜单
+  // 保留线上自定义的导航配置。仅为加盟商补充独立推广提现入口。
+  const isPromoCashout = item => item.id === 'PromotionWithdrawal' ||
+    /(?:^|\/)PromotionWithdrawal\.html(?:[?#]|$)/i.test(item.href || item.page || '');
+  if (roleId === 3) {
+    if (!finalNavData.some(isPromoCashout)) {
+      finalNavData = finalNavData.slice();
+      const wallet = finalNavData.findIndex(item => item.id === 'PaymentDisbursement');
+      finalNavData.splice(wallet < 0 ? finalNavData.length : wallet + 1, 0, {
+        id: 'PromotionWithdrawal', label: '推广提现申请', icon: 'fa-coins', href: 'PromotionWithdrawal.html'
+      });
+    }
+  } else {
+    finalNavData = finalNavData.filter(item => !isPromoCashout(item));
+  }
   renderNavGrid(finalNavData);
 
 

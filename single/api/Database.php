@@ -2,8 +2,8 @@
 class Database {
     protected $connection;
     protected $host = "localhost";
-    protected $user = "5grc";
-    protected $password = "f6eca7806e73cd25";
+    protected $user = "root";
+    protected $password = "b1ee053edb1f42a2";
     protected $database = "5grc";
 
     public function __construct() {

@@ -73,6 +73,13 @@
     ]
   },
   {
+    "html": "PromotionWithdrawal.html",
+    "label": "推广提现申请",
+    "php": [
+      "api/pay/PromotionWithdrawal.php"
+    ]
+  },
+  {
     "html": "getFaultDevices.html",
     "label": "故障审批",
     "php": [

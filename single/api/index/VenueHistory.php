@@ -54,8 +54,9 @@ try {
         $live=historyQuery($db,"SELECT COALESCE(SUM(o.payment_amount),0) gross,
           COALESCE(SUM(CASE WHEN u.invitation_code IS NOT NULL AND u.invitation_code NOT IN ('','0000')
             AND pv.id IS NOT NULL AND pv.id<>o.reservation_id THEN ROUND(o.payment_amount*0.10,2) ELSE 0 END),0) deduction
-          FROM orders o LEFT JOIN users u ON u.uid=o.uid LEFT JOIN venues pv ON pv.invite_code=u.invitation_code
-          WHERE o.reservation_id=? AND o.end_time>=? AND o.end_time<? AND o.status='已完成' AND o.pays_type!='能量'",[$id,$today,$tomorrow])[0];
+          FROM orders o LEFT JOIN users u ON u.uid=o.uid LEFT JOIN venues pv ON pv.invite_code=u.invitation_code AND u.invitation_code NOT IN ('','0000')
+          WHERE o.reservation_id=? AND o.end_time>=? AND o.end_time<? AND o.status='已完成' AND o.payment_amount>0
+          AND o.pays_type NOT IN ('能量','礼物') AND (o.note IS NULL OR TRIM(o.note)<>'gift')",[$id,$today,$tomorrow])[0];
         $rows[date('Y-m-d')]['net_revenue']=number_format(max(0,(float)$live['gross']-(float)$live['deduction']),2,'.','');
         $rows[date('Y-m-d')]['net_status']='estimated';
     }

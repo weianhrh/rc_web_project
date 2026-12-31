@@ -50,7 +50,18 @@
     .order-id { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
     .state { text-align: center; color: var(--muted); padding: 26px 0; font-size: 14px; }
     .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; background: #e9f8f1; color: #137a4b; }
-    .badge.pending { background: #fff7e6; color: #ad6800; }
+    .badge.held { background: #fff7e6; color: #925400; }
+    .badge.dynamic { background: #f2f4f7; color: #475467; }
+    .metric.held .v { color: #ad6800; }
+    .withdraw-link { background: #2563eb; color: white; text-decoration: none; font-size: 14px; border-radius: 8px; padding: 9px 14px; }
+    .withdraw-link:hover { background: #1d4ed8; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .tabs button { font-size: 13px; padding: 0 12px; height: 32px; color: #2458b0; }
+    .tabs button.active { background: #2563eb; color: #fff; }
+    .tabs[hidden], .pager[hidden] { display: none; }
+    .pager { display: flex; justify-content: center; gap: 12px; }
+    .pager button:disabled { opacity: .45; cursor: default; }
+    .summary-table { min-width: 685px; }
     .badge.settled { background: #eef2ff; color: #3157c8; }
     .table-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; }
     .table-head h3 { margin-bottom: 0; }
@@ -103,22 +114,28 @@
     </div>
 
     <div class="card">
-      <h3>历史未结算推广收益</h3>
+      <div class="table-head">
+        <h3>历史未结算推广收益</h3>
+        <a class="withdraw-link" id="withdrawLink" href="PromotionWithdrawal.html" hidden>申请推广收益提现</a>
+      </div>
       <div class="summary">
-        <div class="metric primary">
-          <div class="k">未结算推广收益</div>
-          <div class="v" id="pendingReward">0.00 元</div>
-        </div>
         <div class="metric">
-          <div class="k">未结算订单数</div>
-          <div class="v" id="pendingOrderCount">0</div>
+          <div class="k">未结算总额</div>
+          <div class="v" id="unsettledReward">—</div>
+          <div class="subline">未申请收益 + 申请中金额</div>
         </div>
         <div class="metric success">
-          <div class="k">历史综合比例</div>
-          <div class="v" id="pendingRewardRate">0%</div>
+          <div class="k">未申请收益</div>
+          <div class="v" id="pendingReward">—</div>
+          <div class="subline" id="pendingOrderCount">—</div>
+        </div>
+        <div class="metric held">
+          <div class="k">申请中</div>
+          <div class="v" id="heldReward">—</div>
+          <div class="subline" id="heldOrderCount">—</div>
         </div>
       </div>
-      <div class="subline" id="pendingInfo">历史未结算数据来自已落地的 pending 推广收益明细，不包含所选日期动态预估。</div>
+      <div class="subline"><strong id="thresholdHint"></strong>每次提取截至昨天已入账的全部未申请收益。待审核和待打款的收益不计入门槛，驳回后恢复为未申请。</div>
     </div>
 
     <div class="card">
@@ -137,7 +154,7 @@
           <div class="v" id="settledRewardRate">0%</div>
         </div>
       </div>
-      <div class="subline" id="settledInfo">已结算数据来自平台确认后的推广收益记录，可点击下方日期查看明细。</div>
+      <div class="subline">包含历史已结算记录和已确认打款的推广收益。下方按订单消费日期汇总，可查看各日明细。</div>
     </div>
 
     <div class="card">
@@ -145,13 +162,23 @@
         <h3 id="tableTitle">按天汇总</h3>
         <button type="button" class="back-btn" id="backSummaryBtn">返回按天汇总</button>
       </div>
+      <div class="tabs" id="historyTabs" role="group" aria-label="按收益状态筛选">
+        <button type="button" class="btn-tab active" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" class="btn-tab" data-filter="pending" aria-pressed="false">未申请</button>
+        <button type="button" class="btn-tab" data-filter="held" aria-pressed="false">申请中</button>
+        <button type="button" class="btn-tab" data-filter="settled" aria-pressed="false">已结算</button>
+      </div>
       <div class="table-wrap">
-        <table>
+        <table class="summary-table">
           <thead id="thead"></thead>
           <tbody id="tbody"></tbody>
         </table>
       </div>
-      <div id="state" class="state">加载中...</div>
+      <div id="state" class="state" aria-live="polite">加载中...</div>
+      <div id="pager" class="pager" hidden>
+        <button type="button" id="prevPage" class="btn-secondary">上一页</button>
+        <button type="button" id="nextPage">下一页</button>
+      </div>
     </div>
   </div>
 
@@ -168,12 +195,17 @@ const els = {
   rewardRate: document.getElementById('rewardRate'),
   pendingReward: document.getElementById('pendingReward'),
   pendingOrderCount: document.getElementById('pendingOrderCount'),
-  pendingRewardRate: document.getElementById('pendingRewardRate'),
-  pendingInfo: document.getElementById('pendingInfo'),
+  heldReward: document.getElementById('heldReward'),
+  heldOrderCount: document.getElementById('heldOrderCount'),
+  unsettledReward: document.getElementById('unsettledReward'),
+  withdrawLink: document.getElementById('withdrawLink'),
   settledReward: document.getElementById('settledReward'),
   settledOrderCount: document.getElementById('settledOrderCount'),
   settledRewardRate: document.getElementById('settledRewardRate'),
-  settledInfo: document.getElementById('settledInfo'),
+  historyTabs: document.getElementById('historyTabs'),
+  pager: document.getElementById('pager'),
+  prevPage: document.getElementById('prevPage'),
+  nextPage: document.getElementById('nextPage'),
   tableTitle: document.getElementById('tableTitle'),
   backSummaryBtn: document.getElementById('backSummaryBtn'),
   thead: document.getElementById('thead'),
@@ -181,10 +213,10 @@ const els = {
   state: document.getElementById('state')
 };
 
-let dynamicRows = [];
-let pendingRows = [];
-let settledRows = [];
+const labels = { dynamic: '动态预估', pending: '未申请', held: '申请中', settled: '已结算' };
 let dailyRows = [];
+let activeFilter = 'all';
+let requestId = 0;
 
 function pad(n){ return String(n).padStart(2, '0'); }
 function ymd(d){ const x = new Date(d); return `${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}`; }
@@ -194,10 +226,10 @@ function showMsg(type, text){ els.msg.className = `msg ${type}`; els.msg.textCon
 function clearMsg(){ els.msg.className = 'msg'; els.msg.textContent = ''; }
 
 function renderHead(type){
-  if (type === 'detail') {
+  if (type !== 'summary') {
     els.thead.innerHTML = `
       <tr>
-        <th>订单结束/生成时间</th>
+        <th>${type === 'settled' ? '结算时间' : type === 'dynamic' ? '订单结束时间' : '收益入账时间'}</th>
         <th>被邀请人</th>
         <th>邀请码</th>
         <th>推广比例</th>
@@ -228,175 +260,170 @@ function rateText(row){
   return `${(Number(row.reward_amount || 0) / amount * 100).toFixed(2)}%`;
 }
 
-function buildDailyRows(selectedDate, summary, pendingHistory){
-  const rows = [{
-    type: 'dynamic',
-    date: selectedDate,
-    typeText: '所选日期动态预估',
+function buildDailyRows(date, summary, data){
+  const rows = [];
+  for (const type of ['pending', 'held', 'settled']) {
+    const history = data[type + '_history'] || {};
+    for (const row of history.by_date || []) {
+      rows.push({ ...row, type, date: row.reward_date });
+    }
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  rows.unshift({
+    type: 'dynamic', date,
     reward_amount: summary.reward_amount ?? summary.settled_reward_amount ?? 0,
     order_count: summary.order_count ?? summary.settled_order_count ?? 0,
     reward_rate_percent: summary.reward_rate_percent || 0
-  }];
-  (pendingHistory.by_date || []).forEach(row => {
-    rows.push({
-      type: 'pending',
-      date: row.reward_date,
-      typeText: '历史待结算',
-      reward_amount: row.reward_amount,
-      order_count: row.order_count,
-      order_amount: row.order_amount,
-      reward_rate_percent: row.reward_rate_percent
-    });
-  });
-  return rows;
-}
-
-function appendSettledDailyRows(rows, settledHistory){
-  (settledHistory.by_date || []).forEach(row => {
-    rows.push({
-      type: 'settled',
-      date: row.reward_date,
-      typeText: '已结算',
-      reward_amount: row.reward_amount,
-      order_count: row.order_count,
-      order_amount: row.order_amount,
-      reward_rate_percent: row.reward_rate_percent,
-      settled_at: row.last_settled_at,
-      settlement_batch_ids: row.settlement_batch_ids
-    });
   });
   return rows;
 }
 
 function renderSummary(){
+  ++requestId;
+  clearMsg();
   renderHead('summary');
   els.tableTitle.textContent = '按天汇总';
   els.backSummaryBtn.classList.remove('show');
-  if (!dailyRows.length) {
-    els.tbody.innerHTML = '';
-    els.state.textContent = '暂无推广收益汇总';
-    return;
-  }
-  els.tbody.innerHTML = dailyRows.map((row, idx) => {
-    const badgeClass = row.type === 'settled' ? 'badge settled' : (row.type === 'pending' ? 'badge pending' : 'badge');
-    return `
+  els.pager.hidden = true;
+  els.historyTabs.hidden = false;
+  els.historyTabs.querySelectorAll('button').forEach(btn => {
+    const active = btn.dataset.filter === activeFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const rows = [];
+  dailyRows.forEach((row, idx) => {
+    if (activeFilter !== 'all' && activeFilter !== row.type) return;
+    rows.push(`
       <tr>
         <td>${esc(row.date)}</td>
-        <td><span class="${badgeClass}">${esc(row.typeText)}</span></td>
-        <td class="amount">+${money(row.reward_amount)}</td>
+        <td><span class="badge ${row.type}">${labels[row.type]}</span></td>
+        <td class="amount">${money(row.reward_amount)}</td>
         <td>${Number(row.order_count || 0)} 单</td>
         <td>${rateText(row)}</td>
         <td><button type="button" class="link-btn" data-detail-index="${idx}">查看明细</button></td>
-      </tr>`;
-  }).join('');
-  els.state.textContent = `共 ${dailyRows.length} 天汇总`;
+      </tr>`);
+  });
+  els.tbody.innerHTML = rows.join('');
+  els.state.textContent = rows.length ? `共 ${rows.length} 条汇总` : '此状态暂无推广收益';
 }
 
-function renderRows(rows, type){
-  renderHead('detail');
-  els.backSummaryBtn.classList.add('show');
-  if (!rows.length) {
-    els.tbody.innerHTML = '';
-    const emptyText = {
-      dynamic: '该日暂无动态推广收益明细',
-      pending: '该日暂无历史未结算推广收益明细',
-      settled: '该日暂无已结算推广收益明细'
-    };
-    els.state.textContent = emptyText[type] || '该日暂无推广收益明细';
-    return;
-  }
+function renderRows(data, type, index){
+  const rows = data.list || [];
+  const page = Number(data.page || 1);
   els.tbody.innerHTML = rows.map(row => {
     const nickname = row.invitee_nickname ? ` / ${esc(row.invitee_nickname)}` : '';
-    const timeText = type === 'settled' ? (row.settled_at || row.recorded_at) : (type === 'pending' ? row.recorded_at : row.end_time);
-    const badgeText = type === 'settled' ? '已结算' : (type === 'pending' ? '待结算' : '动态预估');
-    const badgeClass = type === 'settled' ? 'badge settled' : (type === 'pending' ? 'badge pending' : 'badge');
+    const timeText = type === 'settled' ? row.settled_at : type === 'dynamic' ? row.end_time : row.recorded_at;
     return `
       <tr>
-        <td>${esc(timeText)}</td>
+        <td>${esc(timeText || '—')}</td>
         <td>${esc(row.invitee_uid)}${nickname}</td>
         <td>${esc(row.invitation_code)}</td>
-        <td>${Number(row.reward_rate_percent || 0)}%</td>
-        <td class="amount">+${money(row.reward_amount)}</td>
-        <td><span class="${badgeClass}">${badgeText}</span></td>
+        <td>${rateText(row)}</td>
+        <td class="amount">${money(row.reward_amount)}</td>
+        <td><span class="badge ${type}">${labels[type]}</span></td>
         <td><span class="order-id" title="${esc(row.order_id)}">${esc(row.order_id)}</span></td>
       </tr>`;
   }).join('');
-  els.state.textContent = `共 ${rows.length} 条明细`;
+  const paged = page > 1 || data.has_more;
+  els.pager.hidden = !paged;
+  els.prevPage.disabled = page === 1;
+  els.nextPage.disabled = !data.has_more;
+  els.prevPage.onclick = () => showDailyDetail(index, page - 1);
+  els.nextPage.onclick = () => showDailyDetail(index, page + 1);
+  const total = Number((data.summary || {}).order_count || rows.length);
+  els.state.textContent = total ? `共 ${total} 条明细${paged ? '，第 ' + page + ' 页' : ''}` : '该日暂无此状态明细，请刷新汇总';
 }
 
-async function showDailyDetail(index){
+async function queryRewards(params){
+  const url = new URL(API, window.location.origin);
+  url.search = new URLSearchParams(params);
+  const res = await fetch(url.toString(), { credentials: 'include', cache: 'no-store', headers: { 'Accept': 'application/json' }});
+  const json = await res.json();
+  if (!json || json.code !== 200) throw new Error((json && json.msg) || '查询失败');
+  return json.data || {};
+}
+
+async function showDailyDetail(index, page = 1){
   const row = dailyRows[index];
   if (!row) return;
-  const detailTitleMap = {
-    dynamic: `${row.date} 动态预估明细`,
-    pending: `${row.date} 历史未结算明细`,
-    settled: `${row.date} 已结算明细`
-  };
-  els.tableTitle.textContent = detailTitleMap[row.type] || `${row.date} 推广收益明细`;
+  const id = ++requestId;
+  clearMsg();
+  renderHead(row.type);
+  els.tableTitle.textContent = `${row.date} ${labels[row.type]}明细`;
   els.backSummaryBtn.classList.add('show');
+  els.historyTabs.hidden = true;
+  els.pager.hidden = true;
   els.tbody.innerHTML = '';
   els.state.textContent = '明细加载中...';
   try {
-    const url = new URL(API, window.location.origin);
-    url.searchParams.set('mode', 'detail');
-    url.searchParams.set('detail_type', row.type);
-    url.searchParams.set('detail_date', row.date);
-    const res = await fetch(url.toString(), { credentials: 'include', headers: { 'Accept': 'application/json' }});
-    const json = await res.json();
-    if (!json || json.code !== 200) {
-      throw new Error((json && json.msg) || '明细查询失败');
-    }
-    renderRows((json.data && json.data.list) || [], row.type);
+    const data = await queryRewards({ mode: 'detail', detail_type: row.type, detail_date: row.date, page });
+    if (id === requestId) renderRows(data, row.type, index);
   } catch (err) {
+    if (id !== requestId) return;
     showMsg('err', err.message || '明细加载失败，请刷新重试');
     els.state.textContent = '明细加载失败';
   }
 }
 
 async function loadPreview(){
+  const id = ++requestId;
   clearMsg();
   const date = els.previewDate.value || ymd(new Date());
+  activeFilter = 'all';
+  dailyRows = [];
+  els.withdrawLink.hidden = true;
+  document.getElementById('thresholdHint').textContent = '';
+  els.historyTabs.hidden = true;
+  els.pager.hidden = true;
+  els.backSummaryBtn.classList.remove('show');
+  els.tableTitle.textContent = '按天汇总';
   els.state.textContent = '加载中...';
   els.tbody.innerHTML = '';
+  els.thead.innerHTML = '';
+  for (const key of ['estimatedReward','validOrderCount','rewardRate','unsettledReward','pendingReward',
+                     'pendingOrderCount','heldReward','heldOrderCount','settledReward','settledOrderCount','settledRewardRate']) {
+    els[key].textContent = '—';
+  }
   try {
-    const url = new URL(API, window.location.origin);
-    url.searchParams.set('date', date);
-    const res = await fetch(url.toString(), { credentials: 'include', headers: { 'Accept': 'application/json' }});
-    const json = await res.json();
-    if (!json || json.code !== 200) {
-      throw new Error((json && json.msg) || '查询失败');
-    }
-    const data = json.data || {};
-    const todayPreview = data.today_preview || {};
-    const pendingHistory = data.pending_history || {};
-    const settledHistory = data.settled_history || {};
-    const summary = todayPreview.summary || data.summary || {};
-    const pendingSummary = pendingHistory.summary || {};
-    const settledSummary = settledHistory.summary || {};
-    dynamicRows = todayPreview.list || data.list || [];
-    pendingRows = pendingHistory.list || [];
-    settledRows = settledHistory.list || [];
-    dailyRows = appendSettledDailyRows(buildDailyRows(date, summary, pendingHistory), settledHistory);
-
+    const data = await queryRewards({ date, include_list: 0 });
+    if (id !== requestId) return;
+    if (!data.held_history || data.unsettled_reward_amount == null) throw new Error('请先更新推广收益查询接口。');
+    const summary = (data.today_preview || {}).summary || data.summary || {};
+    const settled = data.settled_history.summary;
+    dailyRows = buildDailyRows(date, summary, data);
     els.estimatedReward.textContent = money(summary.reward_amount ?? summary.settled_reward_amount);
     els.validOrderCount.textContent = String(summary.order_count ?? summary.settled_order_count ?? 0);
     els.rewardRate.textContent = `${Number(summary.reward_rate_percent || 0)}%`;
-    els.pendingReward.textContent = money(pendingSummary.reward_amount);
-    els.pendingOrderCount.textContent = String(pendingSummary.order_count || 0);
-    els.pendingRewardRate.textContent = `${Number(pendingSummary.reward_rate_percent || 0)}%`;
-    els.pendingInfo.textContent = `历史未结算数据来自已落地的 pending 推广收益明细，不包含所选日期动态预估。当前未结算 ${Number(pendingSummary.order_count || 0)} 条。`;
-    els.settledReward.textContent = money(settledSummary.reward_amount);
-    els.settledOrderCount.textContent = String(settledSummary.order_count || 0);
-    els.settledRewardRate.textContent = `${Number(settledSummary.reward_rate_percent || 0)}%`;
-    els.settledInfo.textContent = `已结算推广收益来自平台确认后的 settled 记录。当前展示最近 ${Number(settledSummary.order_count || 0)} 条已结算明细对应的汇总。`;
-    els.accountInfo.textContent = `收益归属场地：${data.venue_name || '-'}（ID：${data.venue_id || '-'}）　邀请码：${data.invite_code || '-'}。口径：历史推广用户在其他场地完成消费，按 payment_amount × 10% 动态预估。`;
+    els.unsettledReward.textContent = money(data.unsettled_reward_amount);
+    for (const type of ['pending', 'held']) {
+      const amounts = data[type + '_history'].summary;
+      els[type + 'Reward'].textContent = money(amounts.reward_amount);
+      els[type + 'OrderCount'].textContent = `${Number(amounts.order_count || 0)} 单`;
+    }
+    const rule = data.withdrawal_rule || {};
+    document.getElementById('thresholdHint').textContent = rule.threshold_hint || '提现门槛加载失败，请刷新。';
+    els.withdrawLink.textContent = rule.threshold_met ? '推广提现申请' : '查看推广提现记录';
+    els.withdrawLink.hidden = !data.show_withdrawal_link;
+    els.settledReward.textContent = money(settled.reward_amount);
+    els.settledOrderCount.textContent = String(settled.order_count || 0);
+    els.settledRewardRate.textContent = `${Number(settled.reward_rate_percent || 0)}%`;
+    els.accountInfo.textContent = `${data.venue_name || '-'}（场地 ${data.venue_id || '-'}）　邀请码 ${data.invite_code || '-'}。按受邀用户在其他场地的实付金额逐单预估 10%。日期只影响预估，预估金额不计入可提现余额。`;
     renderSummary();
   } catch (err) {
+    if (id !== requestId) return;
     showMsg('err', err.message || '网络异常，请刷新重试');
     els.state.textContent = '加载失败';
   }
 }
 
+els.historyTabs.addEventListener('click', event => {
+  const btn = event.target.closest('[data-filter]');
+  if (!btn) return;
+  activeFilter = btn.dataset.filter;
+  renderSummary();
+});
+window.addEventListener('pageshow', event => { if (event.persisted) loadPreview(); });
 els.queryBtn.addEventListener('click', loadPreview);
 els.todayBtn.addEventListener('click', () => { els.previewDate.value = ymd(new Date()); loadPreview(); });
 els.backSummaryBtn.addEventListener('click', renderSummary);

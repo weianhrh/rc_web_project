@@ -154,11 +154,11 @@
     <div class="page-hero">
       <div>
         <div class="title">推广收益结算管理</div>
-        <div class="subtitle">按场地汇总待结算收益，生成结算批次，并处理异常明细</div>
+        <div class="subtitle">下方待结算金额已排除申请中的明细。加盟商提交的申请请在<a href="paylist.html">提现审批</a>处理。</div>
       </div>
       <div class="page-actions">
         <button type="button" id="refreshAllBtn" class="btn-light"><i class="fas fa-sync-alt"></i>刷新</button>
-        <button type="button" id="createSettlementBtn"><i class="fas fa-file-invoice-dollar"></i>批量生成结算</button>
+        <button type="button" id="createSettlementBtn"><i class="fas fa-file-invoice-dollar"></i>批量生成结算（线下补录）</button>
       </div>
     </div>
 
@@ -248,6 +248,7 @@
               <th>状态</th>
               <th>结算时间</th>
               <th>操作人</th>
+              <th>备注</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -328,6 +329,8 @@ const els = {
   msg: document.getElementById('msg')
 };
 
+let shownRows = {};
+let shownFilter = '';
 let currentDetailMode = '';
 let currentDetailArgs = null;
 
@@ -350,7 +353,7 @@ function selectedLogIds(){
 async function requestJson(url, options = {}){
   const res = await fetch(url, {
     credentials: 'include',
-    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json', 'Content-Type': 'application/json' },
     ...options
   });
   const json = await res.json();
@@ -373,8 +376,13 @@ async function loadSummary(){
   const url = new URL(API, window.location.origin);
   url.searchParams.set('action', 'summary');
   applyFilters(url);
+  const requested = url.toString();
   try {
     const data = await requestJson(url.toString());
+    if (requested !== newSummaryUrl()) return;
+    shownRows = {};
+    shownFilter = requested;
+    els.selectAllVenues.checked = false;
     const summary = data.summary || {};
     const rows = data.list || [];
     els.pendingVenueCount.textContent = String(summary.venue_count || 0);
@@ -385,6 +393,10 @@ async function loadSummary(){
       els.summaryState.textContent = '暂无待结算数据';
       return;
     }
+    rows.forEach(row => {
+      shownRows[row.promotion_venue_id] = {count: row.order_count, last: row.last_log_id,
+        amount: row.reward_amount, orders: row.order_amount};
+    });
     els.summaryTbody.innerHTML = rows.map(row => `
       <tr>
         <td><input type="checkbox" data-venue-check value="${Number(row.promotion_venue_id || 0)}"></td>
@@ -428,6 +440,7 @@ async function loadBatches(){
         <td>${statusBadge(row.settlement_status)}</td>
         <td>${esc(row.settled_at || '-')}</td>
         <td>${esc(row.operator_name || row.operator_uid || '-')}</td>
+        <td>${esc(row.remark || '-')}</td>
         <td><button type="button" class="btn-light" data-batch-detail="${Number(row.id || 0)}"><i class="fas fa-eye"></i>批次明细</button></td>
       </tr>`).join('');
     els.batchState.textContent = `共 ${rows.length} 个结算批次`;
@@ -504,6 +517,12 @@ async function loadBatchDetail(batchId){
   }
 }
 
+function newSummaryUrl(){
+  const url = new URL(API, window.location.origin);
+  url.searchParams.set('action', 'summary');
+  applyFilters(url);
+  return url.toString();
+}
 async function createSettlement(){
   clearMsg();
   const venueIds = selectedVenueIds();
@@ -515,22 +534,34 @@ async function createSettlement(){
     showMsg('err', '请先选择结算日期范围');
     return;
   }
-  const remark = window.prompt('请输入本次结算备注，可留空', '') || '';
-  if (!window.confirm(`确认给 ${venueIds.length} 个场地生成推广收益结算批次吗？生成后对应明细会变为已结算。`)) return;
+  if (shownFilter !== newSummaryUrl()) {
+    showMsg('err','筛选条件已变更，请重新查询后选择场地');
+    return;
+  }
+  const expected = {};
+  let cents = 0;
+  venueIds.forEach(id => {
+    expected[id] = shownRows[id];
+    cents += Math.round(Number(shownRows[id].amount)*100);
+  });
+  const remark = window.prompt('仅限已实际线下打款的补录，可填写转账凭证号或备注', '');
+  if (remark === null) return;
+  if (!window.confirm(`确认 ${venueIds.length} 个场地共 ${money(cents/100)} 已在线下打款？\n此操作直接结算未申请的明细，不转账，也不创建提现申请。已提交的推广提现请在提现审批中确认打款。`)) return;
   els.createSettlementBtn.disabled = true;
   try {
     const data = await requestJson(API, {
       method: 'POST',
       body: JSON.stringify({
-        action: 'create_settlement',
+        action: 'create_settlement', paid_offline: true, expected,
         venue_ids: venueIds,
         start_date: els.startDate.value,
         end_date: els.endDate.value,
         remark
       })
     });
-    showMsg('ok', `结算完成：生成 ${((data.created || []).length)} 个批次，跳过 ${((data.skipped || []).length)} 个场地`);
+    els.detailPanel.classList.remove('show');
     await Promise.all([loadSummary(), loadBatches()]);
+    showMsg('ok', `结算完成：生成 ${((data.created || []).length)} 个批次，跳过 ${((data.skipped || []).length)} 个场地`);
   } catch (err) {
     showMsg('err', err.message || '生成结算批次失败');
   } finally {

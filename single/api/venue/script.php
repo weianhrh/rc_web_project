@@ -83,11 +83,14 @@ try {
                        ON u.uid = o.uid
                 LEFT JOIN venues promotion_venue
                        ON promotion_venue.invite_code = u.invitation_code
+                      AND u.invitation_code NOT IN ('','0000')
                 WHERE o.end_time >= ?
                   AND o.end_time < ?
                   AND o.reservation_id = ?
                   AND o.status = '已完成'
-                  AND o.pays_type != '能量'
+                  AND o.payment_amount > 0
+                  AND o.pays_type NOT IN ('能量','礼物')
+                  AND (o.note IS NULL OR TRIM(o.note) <> 'gift')
             ";
         } else {
             $totalPaymentSql = "

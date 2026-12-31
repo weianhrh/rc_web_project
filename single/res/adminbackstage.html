@@ -367,7 +367,7 @@
     }
 
     async function loadNav(roleId) {
-   const result = await RcCommon.fetchJson('/res/navItems.json?v=5&_=' + Date.now());
+      const result = await RcCommon.fetchJson('/res/navItems.json?v=5&_=' + Date.now());
       const navItems = Array.isArray(result.data) ? result.data : [];
 
       const hideIdsForRole2 = new Set([
@@ -380,11 +380,23 @@
         'RefundQequest'
       ]);
 
-      const filtered = roleId === 2
-        ? navItems.filter(function (item) {
-            return !hideIdsForRole2.has(String(item.id || '').trim());
-          })
-        : navItems;
+      // 兼容本地自定义导航，统一处理一览表的角色、顺序和重复配置。
+      const filtered = navItems.filter(function (item) {
+        const id = String(item.id || '').trim();
+        if (roleId === 2 && hideIdsForRole2.has(id)) return false;
+        return id !== 'PromotionSettlementOverview' &&
+          !/(?:^|\/)PromotionSettlementOverview(?:\.html)?(?:[?#]|$)/i.test(item.href || item.page || '');
+      });
+      if (roleId === 1 || roleId === 2) {
+        const index = filtered.findIndex(function (item) {
+          return item.id === 'PromotionRewardSettlementAdmin' ||
+            /(?:^|\/)Promotion_Reward_Settlement_Admin(?:\.html)?(?:[?#]|$)/i.test(item.href || item.page || '');
+        });
+        filtered.splice(index < 0 ? filtered.length : index + 1, 0, {
+          id: 'PromotionSettlementOverview', title: '推广结算一览表',
+          href: 'PromotionSettlementOverview.html', icon: 'fas fa-table'
+        });
+      }
 
       RcBiz.renderNavGrid('#navGrid', filtered, {
         cardClass: 'nav-card',

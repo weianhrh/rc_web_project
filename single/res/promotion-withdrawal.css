@@ -1,0 +1,162 @@
+body.pw-page { margin: 0; padding: 24px 18px; background: #f4f6fa; font-family: 'PingFang SC','Microsoft YaHei',system-ui,sans-serif; }
+.pw-page *, .pw-page *::before, .pw-page *::after { box-sizing: border-box; }
+.pw-page :is(h1,h2,h3,p) { margin: 0; }
+.pw-page button { font-family: inherit; }
+.pw-page :focus-visible { outline: 3px solid #94bffc; outline-offset: 3px; }
+#promotion-withdrawal {
+  --pw-blue: #155fca;
+  --pw-line: #e3e9f2;
+  max-width: 940px;
+  min-width: 0;
+  margin: auto;
+  color: #182235;
+  line-height: 1.6;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#promotion-withdrawal .pw-breadcrumb { color: #69778d; font-size: 13px; margin-bottom: 8px; }
+#promotion-withdrawal .pw-breadcrumb a { text-decoration: none; color: var(--pw-blue); }
+#promotion-withdrawal .pw-breadcrumb span { margin: 0 5px; color: #9ba5b5; }
+#promotion-withdrawal h1 { font-size: 24px; letter-spacing: .02em; line-height: 1.4; }
+#promotion-withdrawal .pw-panel { padding: 20px 22px; background: white; border: 1px solid #e0e6ee; border-radius: 12px; box-shadow: 0 4px 14px rgba(37,58,95,.04); }
+#promotion-withdrawal .pw-venue { font-size: 16px; }
+#promotion-withdrawal .pw-payee { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; padding: 3px 0 14px; margin-bottom: 14px; border-bottom: 1px solid var(--pw-line); }
+#promotion-withdrawal .pw-empty { color: #66748a; text-align: center; padding: 24px 0 14px; border-top: 1px solid var(--pw-line); margin-top: 12px; }
+#promotion-withdrawal .pw-rule { margin-top: 8px; color: #41648c; font-size: 13px; }
+#promotion-withdrawal[hidden], #promotion-withdrawal [hidden], #promotion-withdrawal .pw-note:empty { display: none; }
+#promotion-withdrawal h2 { font-size: 18px; line-height: 1.35; }
+#promotion-withdrawal h3 { font-size: 15px; }
+#promotion-withdrawal .pw-muted, #promotion-withdrawal .pw-meta { font-size: 13px; color: #5b687c; }
+#promotion-withdrawal .pw-line, #promotion-withdrawal .pw-actions, #promotion-withdrawal .pw-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+#promotion-withdrawal .pw-actions { justify-content: flex-end; gap: 14px; }
+#promotion-withdrawal .pw-header { margin-bottom: 16px; }
+#promotion-withdrawal button, #promotion-withdrawal .pw-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pw-blue);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-decoration: none;
+  cursor: pointer;
+}
+#promotion-withdrawal .pw-link:hover:not(:disabled) { text-decoration: underline; }
+#promotion-withdrawal .pw-primary, #promotion-withdrawal .pw-plain {
+  background: #216de5;
+  color: #fff;
+  padding: 9px 26px;
+  border-radius: 7px;
+  font-size: 14px;
+  border: 1px solid transparent;
+}
+#promotion-withdrawal .pw-primary:hover:not(:disabled) { background: #195ac3; }
+#promotion-withdrawal .pw-plain { color: var(--pw-blue); background: #fff; border-color: #cad9f0; }
+#promotion-withdrawal .pw-plain:hover:not(:disabled) { background: #edf5ff; }
+#promotion-withdrawal button:disabled { cursor: not-allowed; color: #7b8799; }
+#promotion-withdrawal .pw-primary:disabled { color: #58667c; background: #e5ebf2; }
+#promotion-withdrawal .pw-summary {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  margin: 12px 0;
+  border-radius: 9px;
+  border: 1px solid var(--pw-line);
+  overflow: hidden;
+}
+#promotion-withdrawal .pw-metric {
+  min-width: 0;
+  padding: 16px 18px;
+  color: #49566c;
+  font-size: 13px;
+}
+#promotion-withdrawal .pw-metric + .pw-metric { border-left: 1px solid var(--pw-line); }
+#promotion-withdrawal .pw-metric strong { display: block; color: #182235; font-size: 25px; line-height: 1.4; }
+#promotion-withdrawal .pw-metric:first-child { background: #eff6ff; color: #224f95; }
+#promotion-withdrawal .pw-metric:first-child strong { color: var(--pw-blue); }
+#promotion-withdrawal .pw-metric:last-child strong, #promotion-withdrawal .pw-income { color: #08704f; }
+#promotion-withdrawal .pw-apply { gap: 10px; }
+#promotion-withdrawal .pw-apply .pw-muted { margin-top: 2px; }
+#promotion-withdrawal .pw-note {
+  color: #854707;
+  background: #fffaeb;
+  padding: 8px 12px;
+  border-radius: 7px;
+  margin: 10px 0;
+  white-space: pre-line;
+}
+#promotion-withdrawal .pw-success { color: #08704f; background: #e8f9f0; }
+#promotion-withdrawal .pw-error { color: #b42318; white-space: pre-line; }
+#promotion-withdrawal .pw-note.pw-error { background: #fff1f0; }
+#promotion-withdrawal .pw-history { margin-top: 16px; }
+#promotion-withdrawal .pw-history h3 { margin-bottom: 5px; }
+#promotion-withdrawal .pw-record { padding: 9px 0 2px; }
+#promotion-withdrawal .pw-record + .pw-record { border-top: 1px solid var(--pw-line); }
+#promotion-withdrawal .pw-meta { display: flex; flex-wrap: wrap; gap: 1px 19px; margin-top: 5px; }
+#promotion-withdrawal .pw-tag { padding: 2px 9px; border-radius: 12px; font-size: 12px; font-weight: 700; }
+#promotion-withdrawal .pw-pending { color: #8b5300; background: #fff4d5; }
+#promotion-withdrawal .pw-approved { color: #195fbe; background: #eef5ff; }
+#promotion-withdrawal .pw-paid { color: #08704f; background: #e8f9f0; }
+#promotion-withdrawal .pw-rejected { color: #b42318; background: #fff1f0; }
+#promotion-withdrawal .pw-orders { padding: 12px; margin-bottom: 10px; border-radius: 8px; background: #f6f9fd; font-size: 13px; }
+#promotion-withdrawal .pw-order { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 0; }
+#promotion-withdrawal .pw-order + .pw-order { border-top: 1px solid var(--pw-line); }
+#promotion-withdrawal .pw-order-id { user-select: all; }
+#promotion-withdrawal .pw-pager { justify-content: flex-end; margin-top: 6px; font-size: 13px; }
+#promotion-withdrawal .pw-pager button { padding: 4px 10px; font-size: 13px; }
+#promotion-withdrawal .pw-dialog {
+  width: min(410px, calc(100% - 24px));
+  max-height: 90vh;
+  margin: auto;
+  padding: 20px;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 12px 48px rgba(15, 23, 42, .22);
+  color: #182235;
+  font-size: 14px;
+}
+#promotion-withdrawal .pw-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+#promotion-withdrawal .pw-dialog h3 { font-size: 18px; margin-bottom: 12px; }
+#promotion-withdrawal .pw-field { display: grid; grid-template-columns: 70px 1fr; gap: 12px; padding: 6px 0; align-items: center; }
+#promotion-withdrawal .pw-field strong { text-align: right; }
+#promotion-withdrawal .pw-total strong { font-size: 20px; color: var(--pw-blue); }
+#promotion-withdrawal .pw-dialog p { padding: 10px 0 16px; border-top: 1px solid var(--pw-line); margin-top: 7px; }
+@media (max-width: 600px) {
+  body.pw-page { padding: 14px 10px; }
+  #promotion-withdrawal .pw-panel { padding: 14px 12px; }
+  #promotion-withdrawal h1 { font-size: 20px; }
+  #promotion-withdrawal .pw-payee { gap: 4px 10px; }
+  #promotion-withdrawal .pw-header { gap: 0 10px; margin-bottom: 12px; }
+  #promotion-withdrawal .pw-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #promotion-withdrawal .pw-metric { padding: 9px 12px; }
+  #promotion-withdrawal .pw-metric strong { font-size: 18px; }
+  #promotion-withdrawal .pw-metric:first-child {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    border-bottom: 1px solid var(--pw-line);
+  }
+  #promotion-withdrawal .pw-metric:first-child strong { font-size: 22px; }
+  #promotion-withdrawal .pw-metric:nth-child(2) { border-left: none; }
+  #promotion-withdrawal .pw-apply .pw-primary { width: 100%; min-height: 40px; }
+  #promotion-withdrawal .pw-pager { justify-content: center; gap: 7px; }
+  #promotion-withdrawal .pw-actions { gap: 10px; }
+  #promotion-withdrawal .pw-meta { display: grid; grid-template-columns: minmax(0,1fr); }
+  #promotion-withdrawal .pw-dialog { padding: 16px; }
+}
+@media (max-width: 390px) {
+  #promotion-withdrawal .pw-order { grid-template-columns: minmax(0,1fr); gap: 0; }
+}

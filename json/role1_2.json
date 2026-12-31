@@ -4,6 +4,7 @@
     "label": "提现审批",
     "php": [
       "api/pay/getpaylist.php",
+      "api/pay/PromotionWithdrawal.php",
       "api/pay/modifyApplicationStatus.php",
       "api/pay/modifyPayoutStatus.php"
     ]
@@ -20,6 +21,13 @@
     "label": "推广收益结算",
     "php": [
       "api/promotion/PromotionRewardSettlementAdmin.php"
+    ]
+  },
+  {
+    "html": "PromotionSettlementOverview.html",
+    "label": "推广结算一览表",
+    "php": [
+      "api/promotion/PromotionSettlementOverview.php"
     ]
   },
   {

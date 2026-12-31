@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>推广结算一览表</title>
+  <link rel="stylesheet" href="/res/fa/css/all.min.css">
+  <link rel="stylesheet" href="/res/promotion-overview.css?v=20261230-4">
+  <script defer src="/res/assets/js/xlsx.full.min.js"></script>
+  <script defer src="/res/promotion-overview.js?v=20261230-4"></script>
+</head>
+<body>
+<main>
+  <header class="heading">
+    <div>
+      <h1>推广结算一览表</h1>
+      <div id="period" class="muted">按收益归属日汇总已入账的推广收益</div>
+    </div>
+    <div class="tools">
+      <button id="refresh" type="button"><i class="fas fa-sync-alt" aria-hidden="true"></i>刷新</button>
+      <button id="export" class="primary" type="button" disabled><i class="fas fa-file-excel" aria-hidden="true"></i>导出 Excel</button>
+    </div>
+  </header>
+  <div id="message" role="status">正在读取推广结算数据…</div>
+  <div id="report" hidden>
+    <section class="metrics panel" id="metrics" aria-label="筛选结果金额汇总"></section>
+    <section class="panel contents">
+      <div class="heading">
+        <h2>场地结算明细 <span id="count"></span></h2>
+        <span class="limit" id="rule"></span>
+      </div>
+      <div class="filter">
+        <label>推广场地<input id="search" type="search" placeholder="场地 ID 或名称" maxlength="100" autocomplete="off"></label>
+        <label>筛选场地
+          <select id="stage">
+            <option value="all">全部场地</option>
+            <option value="met">历史未申请已达门槛</option>
+            <option value="below">历史未申请未达门槛</option>
+            <option value="unsettled">有未结算收益</option>
+            <option value="available">有未申请收益</option>
+            <option value="review">有待审核收益</option>
+            <option value="approved">有待打款收益</option>
+            <option value="settled">有已结算收益</option>
+            <option value="complete">已全部结算</option>
+          </select>
+        </label>
+        <label>开始日期<input type="date" id="start"></label>
+        <label>结束日期<input type="date" id="end"></label>
+        <button type="button" id="reset">重置</button>
+      </div>
+      <div id="info" class="muted"></div>
+      <div class="scroll" tabindex="0" role="region" aria-label="推广场地结算列表">
+        <table id="summary">
+          <thead><tr>
+            <th><button data-sort="venue_id">推广场地</button></th>
+            <th><button data-sort="reward_amount">推广收益</button></th>
+            <th><button data-sort="unsettled">未结算合计</button></th>
+            <th><button data-sort="available">未申请</button></th>
+            <th><button data-sort="review">待审核</button></th>
+            <th><button data-sort="approved">待打款</button></th>
+            <th><button data-sort="settled">已结算</button></th>
+            <th><button data-sort="history_available">提现门槛</button></th>
+            <th>操作</th>
+          </tr></thead>
+          <tbody id="venues"></tbody>
+        </table>
+      </div>
+      <div class="pager" id="pages"></div>
+    </section>
+    <footer class="muted">金额单位为元。未结算合计包含未申请、待审核和待打款。已结算包含已确认打款和历史线下补录。冻结、撤销及当天预估不计入本表。</footer>
+  </div>
+</main>
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="heading">
+    <h2 id="detail-title">推广订单明细</h2>
+    <button id="close" type="button" aria-label="关闭明细"><i class="fas fa-times" aria-hidden="true"></i></button>
+  </div>
+  <div id="dates" class="muted"></div>
+  <div class="heading detail-filter">
+    <select id="state" aria-label="订单结算状态">
+      <option value="all">全部订单</option>
+      <option value="unsettled">全部未结算</option>
+      <option value="available">未申请</option>
+      <option value="review">待审核</option>
+      <option value="approved">待打款</option>
+      <option value="settled">已结算</option>
+    </select>
+    <div id="detail-sum" role="status"></div>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="订单明细列表">
+    <table>
+      <thead><tr>
+        <th>收益日期 / 订单号</th><th>消费场地</th><th>实付金额</th><th>推广收益</th>
+        <th>结算状态</th><th>申请单号</th><th>结算批次 / 时间</th>
+      </tr></thead>
+      <tbody id="orders"></tbody>
+    </table>
+  </div>
+  <div class="pager" id="detail-pages"></div>
+</dialog>
+</body>
+</html>

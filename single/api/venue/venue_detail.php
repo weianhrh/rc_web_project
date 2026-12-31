@@ -1,119 +1,46 @@
 <?php
-require_once '../Database.php';
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/PerformanceIncome.php';
+header('Content-Type: text/html; charset=UTF-8');
+header('Cache-Control: private, no-store');
+date_default_timezone_set('Asia/Shanghai');
+
+$venue_id = filter_var($_GET['venue_id'] ?? 0, FILTER_VALIDATE_INT);
+$period = $_GET['period'] ?? 'day';
+if (!$venue_id || $venue_id <= 0) {
+    http_response_code(400);
+    exit('请选择场地');
+}
+if (!in_array($period, ['day', 'week', 'month'], true)) $period = 'day';
+
 $database = new Database();
-
-$venue_id = $_GET['venue_id'] ?? 0;
-$period = $_GET['period'] ?? 'day'; // day, week, month
-if (!$venue_id) {
-    exit("缺少参数");
+$token = $_COOKIE['session_token'] ?? '';
+$user = is_string($token) && $token !== '' ? $database->getUserBySessionToken($token) : null;
+if (!$user || empty($user['role_id'])) {
+    http_response_code(401);
+    exit('请先登录后台');
 }
-
-// 获取场地名称
+if ((!in_array((int)$user['role_id'], [1, 2], true) || !empty($user['is_mcn']))
+    && (int)($user['venue_id'] ?? 0) !== $venue_id) {
+    http_response_code(403);
+    exit('请切换到有权限的场地');
+}
 $venueInfo = $database->query("SELECT venue_name FROM venues WHERE id = ?", [$venue_id]);
-$venue_name = $venueInfo[0]['venue_name'] ?? '未知场地';
-
-// 保留这个 switch
-switch ($period) {
-    case 'week':
-        $sql = "
-            SELECT
-                YEARWEEK(time_value, 1) AS label,
-                MIN(DATE(time_value)) AS start_date,
-                MAX(DATE(time_value)) AS end_date,
-                SUM(amount) AS total
-            FROM (
-                SELECT
-                    COALESCE(end_time, start_time) AS time_value,
-                    payment_amount AS amount
-                FROM orders
-                WHERE reservation_id = ?
-                  AND TRIM(IFNULL(pays_type, '')) <> '能量'
-                  AND (end_time IS NOT NULL OR start_time IS NOT NULL)
-
-                UNION ALL
-
-                SELECT
-                    send_time AS time_value,
-                    payment_amount / 10 * 0.6 AS amount
-                FROM gift_orders
-                WHERE reservation_id = ?
-                  AND status = '已完成'
-                  AND send_time IS NOT NULL
-            ) t
-            GROUP BY label
-            ORDER BY label DESC
-        ";
-        break;
-
-    case 'month':
-        $sql = "
-            SELECT
-                DATE_FORMAT(time_value, '%Y-%m') AS label,
-                SUM(amount) AS total
-            FROM (
-                SELECT
-                    COALESCE(end_time, start_time) AS time_value,
-                    payment_amount AS amount
-                FROM orders
-                WHERE reservation_id = ?
-                  AND TRIM(IFNULL(pays_type, '')) <> '能量'
-                  AND (end_time IS NOT NULL OR start_time IS NOT NULL)
-
-                UNION ALL
-
-                SELECT
-                    send_time AS time_value,
-                    payment_amount / 10 * 0.6 AS amount
-                FROM gift_orders
-                WHERE reservation_id = ?
-                  AND status = '已完成'
-                  AND send_time IS NOT NULL
-            ) t
-            GROUP BY label
-            ORDER BY label DESC
-        ";
-        break;
-
-    case 'day':
-    default:
-        $sql = "
-            SELECT
-                DATE(time_value) AS label,
-                SUM(amount) AS total
-            FROM (
-                SELECT
-                    COALESCE(end_time, start_time) AS time_value,
-                    payment_amount AS amount
-                FROM orders
-                WHERE reservation_id = ?
-                  AND TRIM(IFNULL(pays_type, '')) <> '能量'
-                  AND (end_time IS NOT NULL OR start_time IS NOT NULL)
-
-                UNION ALL
-
-                SELECT
-                    send_time AS time_value,
-                    payment_amount / 10 * 0.6 AS amount
-                FROM gift_orders
-                WHERE reservation_id = ?
-                  AND status = '已完成'
-                  AND send_time IS NOT NULL
-            ) t
-            GROUP BY label
-            ORDER BY label DESC
-        ";
-        break;
+if (!$venueInfo) {
+    http_response_code($venueInfo === false ? 500 : 404);
+    exit($venueInfo === false ? '场地读取失败，请稍后重试' : '场地不存在');
 }
-
-
-// 这行留着执行查询
-$data = $database->query($sql, [$venue_id, $venue_id]);
-
-
-
+$venue_name = $venueInfo[0]['venue_name'];
+$data = rcPerformanceRows($database, $period, $venue_id);
 $database->close();
+if ($data === false) {
+    http_response_code(500);
+    exit('业绩读取失败，请稍后重试');
+}
+function rcPerformanceMoney($amount) {
+    return number_format((float)$amount, 2, '.', '');
+}
 ?>
-
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -248,12 +175,23 @@ $database->close();
         grid-template-columns: repeat(4, minmax(0, 1fr));
       }
     }
+    .income-lines{
+      margin:10px 0 0;
+      padding-top:9px;
+      border-top:1px solid #ebeff6;
+      color:#56657b;
+      font-size:13px;
+      font-variant-numeric:tabular-nums;
+    }
+    .income-lines div{display:flex; justify-content:space-between; gap:8px; line-height:1.8}
+    .income-lines dd{margin:0; color:#253d65; font-weight:600}
+    .income-note{margin:12px 0 16px; color:#586981; font-size:13px; line-height:1.6; text-align:center}
   </style>
 </head>
 
 <body>
   <div class="wrap">
-    <h2><?= htmlspecialchars($venue_name) ?> 收益趋势</h2>
+    <h2><?= htmlspecialchars($venue_name, ENT_QUOTES, 'UTF-8') ?> 收益趋势</h2>
 
     <div class="toolbar">
       <button onclick="changePeriod('day')" class="<?= $period == 'day' ? 'active' : '' ?>">按天</button>
@@ -261,27 +199,27 @@ $database->close();
       <button onclick="changePeriod('month')" class="<?= $period == 'month' ? 'active' : '' ?>">按月</button>
     </div>
 
+    <p class="income-note">业绩合计为驾驶实付加金币礼物分成，未扣推广费。</p>
+    <?php if (!$data): ?><p class="income-note">暂无有效业绩记录</p><?php endif; ?>
     <div class="card-container">
-     <?php foreach ($data as $row):
-    if ($period === 'week') {
-        $label = date("Y年m月d日", strtotime($row['start_date'])) . ' ~ ' . date("Y年m月d日", strtotime($row['end_date']));
-    } elseif ($period === 'month') {
-        $label = date("Y年m月", strtotime($row['label'] . '-01'));
-    } elseif ($period === 'day') {
-        $label = date("Y年m月d日", strtotime($row['label']));
-    } else {
-        $label = htmlspecialchars($row['label']);
-    }
-?>
-    <div class="card">
-        <div class="card-label"><?= $label ?></div>
-        <div class="card-value"><?= round($row['total'], 2) ?> 元</div>
-    </div>
-<?php endforeach; ?>
-
-
-
-
+      <?php foreach ($data as $row):
+          if ($period === 'week') {
+              $label = date('Y年m月d日', strtotime($row['start_date'])) . ' ~ ' . date('Y年m月d日', strtotime($row['end_date']));
+          } elseif ($period === 'month') {
+              $label = date('Y年m月', strtotime($row['label'] . '-01'));
+          } else {
+              $label = date('Y年m月d日', strtotime($row['label']));
+          }
+      ?>
+        <div class="card">
+          <div class="card-label"><?= $label ?></div>
+          <div class="card-value"><?= rcPerformanceMoney($row['total']) ?> 元</div>
+          <dl class="income-lines">
+            <div><dt>驾驶实付</dt><dd><?= rcPerformanceMoney($row['drive_income']) ?> 元</dd></div>
+            <div><dt>金币礼物分成</dt><dd><?= rcPerformanceMoney($row['gold_gift_income']) ?> 元</dd></div>
+          </dl>
+        </div>
+      <?php endforeach; ?>
     </div>
 
     <script>

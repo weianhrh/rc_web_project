@@ -1,5 +1,9 @@
 <?php
-require_once '../Database.php';
+require_once __DIR__ . '/../Database.php';
+require_once __DIR__ . '/PromotionLedger.php';
+
+date_default_timezone_set('Asia/Shanghai');
+header('Cache-Control: no-store');
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -23,42 +27,118 @@ function rewardRatePercent($amount, $reward) {
     return round(((float)$reward / $amount) * 100, 2);
 }
 
-function buildRewardList($rows) {
-    $orderAmountTotal = 0.0;
-    $rewardAmountTotal = 0.0;
-    $list = [];
+// 各状态均按当前登录场地和收益归属日汇总。
+function rewardHistory($database, $venueId, $today, $type, $detailDate = null) {
+    $source = rcPromoSource($type);
+    $from = "FROM {$source} vpr";
+    $where = 'WHERE vpr.promotion_venue_id = ?';
+    $params = [$venueId];
+    if ($type === 'pending') {
+        $where .= ' AND vpr.reward_date < ?';
+        $params[] = $today;
+    }
+    if ($detailDate !== null) {
+        $where .= ' AND vpr.reward_date = ?';
+        $params[] = $detailDate;
+    }
 
+    // 金额由数据库使用十进制求和，汇总不受分页或列表长度影响。
+    $totals = 'COUNT(*) AS order_count,
+               ROUND(COALESCE(SUM(vpr.order_amount), 0), 2) AS order_amount,
+               ROUND(COALESCE(SUM(vpr.reward_amount), 0), 2) AS reward_amount';
+    $byDate = [];
+    if ($detailDate === null) {
+        $extra = $type === 'settled' ? ',
+            MIN(vpr.settled_at) AS first_settled_at,
+            MAX(vpr.settled_at) AS last_settled_at,
+            GROUP_CONCAT(DISTINCT vpr.settlement_batch_id ORDER BY vpr.settlement_batch_id) AS settlement_batch_ids' : '';
+        $days = $database->query(
+            "SELECT vpr.reward_date, {$totals}{$extra} {$from} {$where}
+             GROUP BY vpr.reward_date WITH ROLLUP", $params
+        );
+        if ($days === false) {
+            throw new RuntimeException('按天汇总推广收益失败');
+        }
+        // WITH ROLLUP 的最后一行是全部日期的合计。没有记录时返回空数组。
+        $total = array_pop($days);
+        $byDate = $days;
+        usort($byDate, static function ($a, $b) {
+            return strcmp($b['reward_date'], $a['reward_date']);
+        });
+    } else {
+        $rows = $database->query("SELECT {$totals} {$from} {$where}", $params);
+        if (!$rows) {
+            throw new RuntimeException('推广收益明细汇总失败');
+        }
+        $total = $rows[0];
+    }
+    $summary = [
+        'order_count' => (int)($total['order_count'] ?? 0),
+        'order_amount' => (float)($total['order_amount'] ?? 0),
+        'reward_amount' => (float)($total['reward_amount'] ?? 0),
+    ];
+    $summary['reward_rate_percent'] = rewardRatePercent($summary['order_amount'], $summary['reward_amount']);
+    $result = ['summary' => $summary, 'by_date' => $byDate, 'list' => []];
+    // 兼容旧版默认返回的最近明细，新页面只在点击日期后加载。
+    if ($detailDate === null && ($_GET['include_list'] ?? '') === '0') {
+        return $result;
+    }
+    $limit = $detailDate === null ? 500 : 2000;
+    $page = $detailDate === null ? 1 : max(1, min(1000000, (int)($_GET['page'] ?? 1)));
+    $offset = ($page - 1) * $limit;
+    $sort = $type === 'settled' ? 'vpr.settled_at DESC,' : '';
+    $rows = $database->query(
+        "SELECT vpr.id, vpr.order_id, vpr.reward_date, vpr.invite_code, vpr.invitee_uid,
+                vpr.order_amount, vpr.reward_amount, vpr.reward_rate, vpr.reward_status,
+                vpr.generated_at, vpr.settled_at, vpr.settlement_batch_id,
+                u.nickname AS invitee_nickname
+         {$from} LEFT JOIN users u ON u.uid = vpr.invitee_uid
+         {$where}
+         ORDER BY {$sort} vpr.reward_date DESC, vpr.generated_at DESC, vpr.id DESC
+         LIMIT {$limit} OFFSET {$offset}", $params
+    );
+    if ($rows === false) {
+        throw new RuntimeException('查询推广收益明细失败');
+    }
     foreach ($rows as $row) {
-        $orderAmount = (float)($row['order_amount'] ?? 0);
-        $rewardAmount = (float)($row['reward_amount'] ?? 0);
-        $orderAmountTotal += $orderAmount;
-        $rewardAmountTotal += $rewardAmount;
-        $list[] = [
+        $result['list'][] = [
             'id' => (int)$row['id'],
             'order_id' => (string)$row['order_id'],
             'reward_date' => (string)$row['reward_date'],
             'invitee_uid' => (int)$row['invitee_uid'],
             'invitee_nickname' => (string)($row['invitee_nickname'] ?? ''),
             'invitation_code' => (string)$row['invite_code'],
-            'order_amount' => number_format($orderAmount, 2, '.', ''),
-            'reward_amount' => number_format($rewardAmount, 2, '.', ''),
-            'reward_rate_percent' => rewardRatePercent($orderAmount, $rewardAmount),
+            'order_amount' => number_format((float)$row['order_amount'], 2, '.', ''),
+            'reward_amount' => number_format((float)$row['reward_amount'], 2, '.', ''),
+            'reward_rate_percent' => round((float)$row['reward_rate'] * 100, 2),
             'generated_status' => (string)$row['reward_status'],
             'recorded_at' => (string)$row['generated_at'],
             'settled_at' => (string)($row['settled_at'] ?? ''),
             'settlement_batch_id' => (string)($row['settlement_batch_id'] ?? ''),
         ];
     }
+    $result['page'] = $page;
+    $result['has_more'] = $offset + $limit < $summary['order_count'];
+    return $result;
+}
 
-    return [
-        'summary' => [
-            'reward_amount' => round($rewardAmountTotal, 2),
-            'order_count' => count($list),
-            'order_amount' => round($orderAmountTotal, 2),
-            'reward_rate_percent' => rewardRatePercent($orderAmountTotal, $rewardAmountTotal),
-        ],
-        'list' => $list,
-    ];
+// 确保申请或打款恰好发生在读取过程中时，各状态也来自同一时点。
+function readRewardHistory($database, $venueId, $today, $types, $detailDate = null) {
+    $conn = $database->getConnection();
+    if (!$conn->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !$conn->begin_transaction()) {
+        throw new RuntimeException('读取推广收益失败');
+    }
+    try {
+        $history = [];
+        foreach ($types as $type) {
+            $history[$type] = rewardHistory($database, $venueId, $today, $type, $detailDate);
+        }
+        $conn->commit();
+        return $history;
+    } catch (Throwable $e) {
+        $conn->rollback();
+        throw $e;
+    }
 }
 
 $database = new Database();
@@ -89,7 +169,7 @@ try {
     $detailType = trim($_GET['detail_type'] ?? '');
     $detailDate = trim($_GET['detail_date'] ?? $date);
     if ($mode === 'detail') {
-        if (!in_array($detailType, ['dynamic', 'pending', 'settled'], true)) {
+        if (!in_array($detailType, ['dynamic', 'pending', 'held', 'settled'], true)) {
             jsonOut(400, '明细类型不正确');
         }
         if (!isValidDateYmd($detailDate)) {
@@ -112,36 +192,8 @@ try {
     $venueName = (string)($venueRows[0]['venue_name'] ?? '');
     $venueInviteCode = (string)($venueRows[0]['invite_code'] ?? '');
 
-    if ($mode === 'detail' && in_array($detailType, ['pending', 'settled'], true)) {
-        $rewardDetailSql = "SELECT
-                    vpr.id,
-                    vpr.order_id,
-                    vpr.reward_date,
-                    vpr.invite_code,
-                    vpr.promotion_venue_id,
-                    vpr.consumer_venue_id,
-                    vpr.invitee_uid,
-                    vpr.order_amount,
-                    vpr.reward_rate,
-                    vpr.reward_amount,
-                    vpr.reward_status,
-                    vpr.generated_at,
-                    vpr.settled_at,
-                    vpr.settlement_batch_id,
-                    u.nickname AS invitee_nickname
-                FROM venue_promotion_reward_logs vpr
-                LEFT JOIN users u
-                       ON u.uid = vpr.invitee_uid
-                WHERE vpr.promotion_venue_id = ?
-                  AND vpr.reward_status = ?
-                  AND vpr.reward_date = ?
-                ORDER BY vpr.reward_date DESC, vpr.generated_at DESC, vpr.id DESC
-                LIMIT 2000";
-        $rewardDetailRows = $database->query($rewardDetailSql, [$venueId, $detailType, $detailDate]);
-        if ($rewardDetailRows === false) {
-            jsonOut(500, '推广收益明细查询失败');
-        }
-        $rewardDetail = buildRewardList($rewardDetailRows);
+    if ($mode === 'detail' && $detailType !== 'dynamic') {
+        $history = readRewardHistory($database, $venueId, $today, [$detailType], $detailDate);
         jsonOut(200, 'ok', [
             'mode' => 'detail',
             'detail_type' => $detailType,
@@ -149,9 +201,7 @@ try {
             'venue_id' => $venueId,
             'venue_name' => $venueName,
             'invite_code' => $venueInviteCode,
-            'summary' => $rewardDetail['summary'],
-            'list' => $rewardDetail['list'],
-        ]);
+        ] + $history[$detailType]);
     }
 
     // 动态预估口径：
@@ -244,139 +294,9 @@ try {
         ]);
     }
 
-    $pendingSql = "SELECT
-                vpr.id,
-                vpr.order_id,
-                vpr.reward_date,
-                vpr.invite_code,
-                vpr.promotion_venue_id,
-                vpr.consumer_venue_id,
-                vpr.invitee_uid,
-                vpr.order_amount,
-                vpr.reward_rate,
-                vpr.reward_amount,
-                vpr.reward_status,
-                vpr.generated_at,
-                u.nickname AS invitee_nickname
-            FROM venue_promotion_reward_logs vpr
-            LEFT JOIN users u
-                   ON u.uid = vpr.invitee_uid
-            WHERE vpr.promotion_venue_id = ?
-              AND vpr.reward_status = 'pending'
-              AND vpr.reward_date < ?
-            ORDER BY vpr.reward_date DESC, vpr.generated_at DESC, vpr.id DESC
-            LIMIT 500";
-    $pendingRows = $database->query($pendingSql, [$venueId, $today]);
-    if ($pendingRows === false) {
-        jsonOut(500, '历史未结算推广收益查询失败');
-    }
-
-    $pendingHistory = buildRewardList($pendingRows);
-    $pendingSummaryRows = $database->query(
-        "SELECT
-            COUNT(*) AS order_count,
-            ROUND(COALESCE(SUM(order_amount), 0), 2) AS order_amount,
-            ROUND(COALESCE(SUM(reward_amount), 0), 2) AS reward_amount
-         FROM venue_promotion_reward_logs
-         WHERE promotion_venue_id = ?
-           AND reward_status = 'pending'
-           AND reward_date < ?",
-        [$venueId, $today]
-    );
-    if ($pendingSummaryRows === false || count($pendingSummaryRows) === 0) {
-        jsonOut(500, '历史未结算推广收益汇总查询失败');
-    }
-    $pendingOrderCount = (int)$pendingSummaryRows[0]['order_count'];
-    $pendingOrderAmount = (float)$pendingSummaryRows[0]['order_amount'];
-    $pendingRewardAmount = (float)$pendingSummaryRows[0]['reward_amount'];
-    $pendingList = $pendingHistory['list'];
-
-    $pendingByDateRows = $database->query(
-        "SELECT
-            reward_date,
-            COUNT(*) AS order_count,
-            ROUND(COALESCE(SUM(order_amount), 0), 2) AS order_amount,
-            ROUND(COALESCE(SUM(reward_amount), 0), 2) AS reward_amount
-         FROM venue_promotion_reward_logs
-         WHERE promotion_venue_id = ?
-           AND reward_status = 'pending'
-           AND reward_date < ?
-         GROUP BY reward_date
-         ORDER BY reward_date DESC
-         LIMIT 90",
-        [$venueId, $today]
-    );
-    if ($pendingByDateRows === false) {
-        $pendingByDateRows = [];
-    }
-
-    $settledSql = "SELECT
-                vpr.id,
-                vpr.order_id,
-                vpr.reward_date,
-                vpr.invite_code,
-                vpr.promotion_venue_id,
-                vpr.consumer_venue_id,
-                vpr.invitee_uid,
-                vpr.order_amount,
-                vpr.reward_rate,
-                vpr.reward_amount,
-                vpr.reward_status,
-                vpr.generated_at,
-                vpr.settled_at,
-                vpr.settlement_batch_id,
-                u.nickname AS invitee_nickname
-            FROM venue_promotion_reward_logs vpr
-            LEFT JOIN users u
-                   ON u.uid = vpr.invitee_uid
-            WHERE vpr.promotion_venue_id = ?
-              AND vpr.reward_status = 'settled'
-            ORDER BY COALESCE(vpr.settled_at, vpr.updated_at) DESC, vpr.reward_date DESC, vpr.id DESC
-            LIMIT 500";
-    $settledRows = $database->query($settledSql, [$venueId]);
-    if ($settledRows === false) {
-        jsonOut(500, '已结算推广收益查询失败');
-    }
-
-    $settledHistory = buildRewardList($settledRows);
-    $settledSummaryRows = $database->query(
-        "SELECT
-            COUNT(*) AS order_count,
-            ROUND(COALESCE(SUM(order_amount), 0), 2) AS order_amount,
-            ROUND(COALESCE(SUM(reward_amount), 0), 2) AS reward_amount
-         FROM venue_promotion_reward_logs
-         WHERE promotion_venue_id = ?
-           AND reward_status = 'settled'",
-        [$venueId]
-    );
-    if ($settledSummaryRows === false || count($settledSummaryRows) === 0) {
-        jsonOut(500, '已结算推广收益汇总查询失败');
-    }
-    $settledOrderCount = (int)$settledSummaryRows[0]['order_count'];
-    $settledOrderAmount = (float)$settledSummaryRows[0]['order_amount'];
-    $settledRewardAmount = (float)$settledSummaryRows[0]['reward_amount'];
-    $settledList = $settledHistory['list'];
-
-    $settledByDateRows = $database->query(
-        "SELECT
-            reward_date,
-            COUNT(*) AS order_count,
-            ROUND(COALESCE(SUM(order_amount), 0), 2) AS order_amount,
-            ROUND(COALESCE(SUM(reward_amount), 0), 2) AS reward_amount,
-            MIN(settled_at) AS first_settled_at,
-            MAX(settled_at) AS last_settled_at,
-            GROUP_CONCAT(DISTINCT settlement_batch_id ORDER BY settlement_batch_id SEPARATOR ',') AS settlement_batch_ids
-         FROM venue_promotion_reward_logs
-         WHERE promotion_venue_id = ?
-           AND reward_status = 'settled'
-         GROUP BY reward_date
-         ORDER BY MAX(COALESCE(settled_at, updated_at)) DESC, reward_date DESC
-         LIMIT 90",
-        [$venueId]
-    );
-    if ($settledByDateRows === false) {
-        $settledByDateRows = [];
-    }
+    $history = readRewardHistory($database, $venueId, $today, ['pending', 'held', 'settled']);
+    $unsettledCents = (int)round($history['pending']['summary']['reward_amount'] * 100)
+                    + (int)round($history['held']['summary']['reward_amount'] * 100);
 
     jsonOut(200, 'ok', [
         'date' => $date,
@@ -392,26 +312,15 @@ try {
             ],
             'list' => $dynamicList,
         ],
-        'pending_history' => [
-            'summary' => [
-                'reward_amount' => round($pendingRewardAmount, 2),
-                'order_count' => $pendingOrderCount,
-                'order_amount' => round($pendingOrderAmount, 2),
-                'reward_rate_percent' => rewardRatePercent($pendingOrderAmount, $pendingRewardAmount),
-            ],
-            'by_date' => $pendingByDateRows,
-            'list' => $pendingList,
-        ],
-        'settled_history' => [
-            'summary' => [
-                'reward_amount' => round($settledRewardAmount, 2),
-                'order_count' => $settledOrderCount,
-                'order_amount' => round($settledOrderAmount, 2),
-                'reward_rate_percent' => rewardRatePercent($settledOrderAmount, $settledRewardAmount),
-            ],
-            'by_date' => $settledByDateRows,
-            'list' => $settledList,
-        ],
+        'withdrawal_rule' => rcPromoThresholdRule(
+            number_format($history['pending']['summary']['reward_amount'], 2, '.', ''), rcPromoThreshold($database)
+        ),
+        'pending_history' => $history['pending'],
+        'held_history' => $history['held'],
+        'settled_history' => $history['settled'],
+        'unsettled_reward_amount' => $unsettledCents / 100,
+        'show_withdrawal_link' => (int)$user['role_id'] === 3
+            && (empty($user['is_mcn']) || ($_COOKIE['venue_scope'] ?? 'all') !== 'all'),
         'summary' => [
             'settled_reward_amount' => round($dynamicRewardAmount, 2),
             'settled_order_count' => count($dynamicList),
