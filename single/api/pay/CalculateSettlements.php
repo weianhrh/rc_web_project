@@ -102,6 +102,18 @@ if ($withdraw_type === 'gift') {
 }
 
 
+// RC_PENDING_ON_WITHDRAW_V3
+header('Cache-Control: private, no-store');
+if (in_array($venue_id,[121,185],true)) {
+    require_once __DIR__.'/RC165295Withdraw.php';
+    try {
+        if (!$database->getConnection()->set_charset('utf8mb4')) throw new RuntimeException('charset');
+        $rcState=rc3Snapshot($database->getConnection(),$venue_id,(int)$user['uid'],false);
+        echo json_encode(rc3Preview($rcState)+['code'=>0,'msg'=>'','ttl'=>formatTtl($rcState['ttl']),
+            'venue_id'=>$venue_id,'checkedNotSettledAmount'=>$checkedNotSettledAmount,'notSettledAmount'=>$notSettledAmount],JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Throwable $e) { rc3Error($e); }
+}
 // ★ 读取 Redis 冻结总额
 $redis = new RedisHelper();
 $redis->connect();
@@ -186,6 +198,7 @@ echo json_encode([
   'msg'  => '',
   "ttl"  => $ttlText,
   'venue_id' => $venue_id,
+  'pending_deduction'=>'0.00','deduction_version'=>'','allow_offset_only'=>false,
   'unsettled_image_transmission_fee' => $unsettledImageTransmissionFee,
   'unsettled_image_ids' => $unsettledImageIds,
   'account_number' => $masked_account,

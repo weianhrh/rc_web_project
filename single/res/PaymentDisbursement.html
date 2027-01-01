@@ -336,6 +336,48 @@
     transform: scale(1);
   }
 }
+    /* 只用于场地普通提现。试算数据来自后端，任何金额最终以成功提交结果为准。 */
+    #rc-due[hidden], #rc-due [hidden] {display:none}
+    #rc-due {font-size:14px;color:#273854;line-height:1.45;background:#f7faff;border:1px solid #d7e5f8;border-radius:10px;padding:14px 16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .withdraw-box #rc-due {margin:12px 0 5px}
+    #rc-due .rc-top {display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+    #rc-due h3 {font-size:15px;font-weight:700}
+    #rc-due h3 strong {font-size:19px;color:#a74007;margin-left:6px}
+    #rc-due a {display:inline-flex;align-items:center;min-height:34px;padding:5px 11px;border:1px solid #a9c8f6;border-radius:7px;background:#fff;font-size:14px;color:#124faa;font-weight:700;text-decoration:none}
+    #rc-due a:focus-visible {outline:2px solid #215dba;outline-offset:2px}
+    #rc-due a:hover {background:#e6f0ff}
+    #rc-due a:hover {text-decoration:underline}
+    #rc-due .rc-figures {margin:10px 0;display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #dbe5f3;padding-top:11px}
+    #rc-due dt {font-size:13px;color:#51657e}
+    #rc-due dd {margin:3px 0 0;font-weight:700;font-size:17px}
+    #rc-due #rc-cut {color:#a74007}
+    #rc-due #rc-arrival {color:#07664b}
+    #rc-due p {font-size:13px;color:#445b78;margin:4px 0 0;line-height:1.65}
+    #rc-due #rc-warning {color:#983604;font-weight:600}
+    #rc-due .rc-figures[hidden], #rc-due #rc-breakdown[hidden], #rc-due p:empty {display:none}
+    #rc-due #rc-breakdown {display:flex;flex-wrap:wrap;gap:3px 8px;align-items:baseline;color:#273e5d;font-size:14px;margin:9px 0 3px;font-weight:600}
+    #rc-due #rc-breakdown span {display:inline-block}
+    #rc-due #rc-breakdown span:last-child {color:#913a04}
+    #rc-due #rc-bill-note {font-weight:500}
+    @media(max-width:620px) {
+      #rc-due #rc-breakdown {font-size:13px;gap:3px 6px}
+      #rc-due .rc-top {gap:4px 8px}
+      #rc-due a {padding:5px 8px;font-size:13px}
+    }
+    @media(max-width:650px) {
+      #rc-due {padding:12px}
+      #rc-due .rc-figures {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 8px}
+      #rc-due .rc-figures div:nth-child(even) {text-align:right}
+      #rc-due .rc-figures dd {font-size:16px}
+    }
+    #rc-confirm[hidden] {display:none}
+    #rc-confirm {display:flex;position:fixed;inset:0;z-index:11000;padding:16px;align-items:center;justify-content:center;background:rgba(15,23,42,.44)}
+    #rc-confirm .rc-dialog {width:min(390px,100%);padding:22px;max-height:94vh;overflow:auto;background:white;border-radius:14px;box-shadow:0 16px 66px rgba(13,37,90,.2)}
+    #rc-confirm h3 {color:#162641;font-size:18px;line-height:1.5}
+    #rc-confirm p {font-size:14px;line-height:1.85;color:#293c5a;white-space:pre-line;margin:12px 0 18px;font-variant-numeric:tabular-nums}
+    #rc-confirm .rc-actions {display:flex;gap:10px}
+    #rc-confirm button {background:#fff;border:1px solid #c6d4e7;color:#334d6b;font-size:15px;border-radius:8px;cursor:pointer;min-height:42px;padding:8px 5px;flex:1}
+    #rc-confirm #rc-agree {background:#1861c9;border-color:#1861c9;color:#fff;font-weight:600;flex:1.4}
   </style>
 </head>
 
@@ -353,13 +395,30 @@
 
       <!-- 本次提现金额输入框 -->
       <div>
-        <div class="input-label">本次提现金额</div>
-        <input type="number" id="withdraw-amount" class="withdraw-input" placeholder="请输入提现金额" />
+        <label class="input-label" for="withdraw-amount" id="rc-input-label">本次提现金额</label>
+        <input type="number" id="withdraw-amount" min="0" step="0.01" class="withdraw-input" placeholder="请输入提现金额" />
+        <section id="rc-due" aria-labelledby="rc-title" hidden>
+          <div class="rc-top">
+            <h3 id="rc-title">待扣款<strong id="rc-remaining">—</strong></h3>
+            <a href="VenueFundChanges.html?abnormal=1">异常账单明细 ›</a>
+          </div>
+          <p id="rc-intro">这批驾驶订单使用了异常增加的账户余额。普通提现申请成功时，仅抵扣场地净收益，已扣的推广费不会重复扣除。</p>
+          <div id="rc-breakdown" hidden></div>
+          <p id="rc-bill-note" role="status"></p>
+          <dl class="rc-figures" aria-live="polite">
+            <div><dt>本次预计抵扣</dt><dd id="rc-cut">—</dd></div>
+            <div><dt>抵扣后仍待扣</dt><dd id="rc-left">—</dd></div>
+            <div><dt>参与结算</dt><dd id="rc-settlement">—</dd></div>
+            <div><dt>预计到账</dt><dd id="rc-arrival">—</dd></div>
+          </dl>
+          <p id="rc-fees"></p>
+          <p id="rc-warning" role="status"></p>
+        </section>
       </div>
 
       <!-- 提现按钮 -->
       <button class="ledger-button" type="button" onclick="window.location.href='VenueFundChanges.html'">场地流水变动记录</button>
-      <button class="withdraw-button" id="withdraw-button" onclick="applyWithdrawal()">立即提现</button>
+      <button class="withdraw-button" id="withdraw-button" disabled onclick="applyWithdrawal()">立即提现</button>
 
       <div id="status-message" class="loading" style="display: none;">正在申请提现...</div>
 
@@ -374,7 +433,22 @@
     <button class="custom-modal-btn" onclick="closeCustomModal()">知道了</button>
   </div>
 </div>
+  <div id="rc-confirm" role="dialog" aria-modal="true" aria-labelledby="rc-confirm-title" aria-describedby="rc-confirm-text" hidden>
+    <div class="rc-dialog">
+      <h3 id="rc-confirm-title"></h3>
+      <p id="rc-confirm-text"></p>
+      <div class="rc-actions">
+        <button id="rc-cancel" type="button">取消</button>
+        <button id="rc-agree" type="button">确认提交</button>
+      </div>
+    </div>
+  </div>
   <script>
+  function esc(value) {
+    const node = document.createElement('span');
+    node.textContent = value == null ? '' : String(value);
+    return node.innerHTML;
+  }
   function money(value) {
   const num = parseFloat(value);
   if (isNaN(num)) return '0.00';
@@ -391,8 +465,9 @@ function closeCustomModal() {
 }
     // 获取提现账户和金额信息
     function loadAccountInfo() {
-      const url = 'https://open.rcwulian.cn/api/pay/CalculateSettlements.php?access_token=df39da38cf68a599912b75361e85d19b0269e1a0f355dc72ddf6495a204f41c4';
-      fetch(url)
+      rcBeginLoad();
+      const url = '/api/pay/CalculateSettlements.php';
+      fetch(url,{cache:"no-store"})
         .then(response => response.json())
         .then(data => {
           if (data.code === 0) {
@@ -401,15 +476,15 @@ function closeCustomModal() {
             accountInfo.innerHTML = `
               <div class="field">
                 <div class="label">账户号:</div>
-                <div class="value">${data.account_number}</div>
+                <div class="value">${esc(data.account_number)}</div>
               </div>
               <div class="field">
                 <div class="label">账户姓名:</div>
-                <div class="value">${data.account_name}</div>
+                <div class="value">${esc(data.account_name)}</div>
               </div>
               <div class="field">
                 <div class="label">账户类型:</div>
-                <div class="value">${data.account_pay}</div>
+                <div class="value">${esc(data.account_pay)}</div>
               </div>
             `;
 
@@ -420,26 +495,26 @@ const amountInfo = document.getElementById('amount-info');
 let amountHtml = `
   <div class="field">
     <div class="label">账户余额:</div>
-    <div class="value">${data.account_balance} 元</div>
+    <div class="value">${esc(data.account_balance)} 元</div>
   </div>
   <div class="field">
     <div class="label">冻结金额(违规关联):</div>
-    <div class="value">${data.frozen_amount} 元</div>
+    <div class="value">${esc(data.frozen_amount)} 元</div>
   </div>
   <div class="field">
     <div class="label">退款金额:</div>
-    <div class="value">${data.total_refund} 元</div>
+    <div class="value">${esc(data.total_refund)} 元</div>
   </div>
   <div class="field">
     <div class="label">锁定订单:</div>
-    <div class="value">${data.lock_order_count || 0} 笔</div>
+    <div class="value">${esc(data.lock_order_count || 0)} 笔</div>
   </div>
   <div class="field">
     <div class="label">待复核订单:</div>
-    <div class="value">${data.lock_amount || 0} 电池</div>
+    <div class="value">${esc(data.lock_amount || 0)} 电池</div>
   </div>
   <div class="field">
-    <div class="label">当前可提现:</div>
+    <div class="label">${Number(data.pending_deduction)>0?"当前可申请":"当前可提现"}</div>
 <div class="value" id="available-balance">${money(data.available_balance)} 元</div>
   </div>
 <div class="field">
@@ -469,16 +544,12 @@ if (data.unsettled_image_transmission_fee && data.unsettled_image_transmission_f
           <div class="value">${money(data.unsettled_image_transmission_fee)} 元</div>
         </div>
         <input type="hidden" id="unsettled-image-fee-total" value="${money(data.unsettled_image_transmission_fee)}" />
-        <input type="hidden" id="unsettled-image-ids" value='${JSON.stringify(data.unsettled_image_ids || [])}' />
+        <input type="hidden" id="unsettled-image-ids" value='${JSON.stringify((data.unsettled_image_ids || []).map(Number))}' />
     `;
 }
 amountInfo.innerHTML = amountHtml;
             
-            // 默认填入“可提现金额”
-            const withdrawAmountInput = document.getElementById('withdraw-amount');
-            // withdrawAmountInput.value = data.available_balance;
-            withdrawAmountInput.value = money(data.available_balance);
-            updateWithdrawButtonState();
+            rcReadAccount(data);
 
           } else if (data.code === 1002) {
             if (confirm('需要先绑定收款账号才可以提现，是否立即绑定？')) {
@@ -488,105 +559,275 @@ amountInfo.innerHTML = amountHtml;
             }
           } else {
             // alert('加载账户信息失败，请稍后再试');
-            showCustomModal('加载失败', '加载账户信息失败，请稍后再试。');
+            if (!rcUnknown) showCustomModal('加载失败', data.msg || '加载账户信息失败，请稍后再试。');
           }
         })
         .catch(error => {
           console.error('请求失败:', error);
         //   alert('加载账户信息失败，请重试');
-        showCustomModal('加载失败', '加载账户信息失败，请重试。');
+        if (!rcUnknown) showCustomModal('加载失败', '无法核对账户或待扣款，请刷新页面。');
         });
     }
 
-    // 更新提现按钮的状态
-function updateWithdrawButtonState() {
-  const withdrawAmount = parseFloat(document.getElementById('withdraw-amount').value);
-  const maxText = document.getElementById('available-balance').textContent;
-  const maxWithdrawAmount = parseFloat(maxText.replace(' 元','')) || 0;
+    // RC_WD_PENDING_V3. 只处理普通提现。金额先转成分，提交时由服务端重新锁定和核算。
+    const rcEl = id => document.getElementById(id);
+    const rcInput = rcEl('withdraw-amount'), rcBtn = rcEl('withdraw-button');
+    let rcState = null, rcSending = false, rcUnknown = false, rcConfirm = null;
 
-  const btn = document.getElementById('withdraw-button');
-  btn.disabled = !(withdrawAmount > 0 && withdrawAmount <= maxWithdrawAmount);
-}
+    function rcCents(value) {
+      const m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(String(value));
+      return m ? Number(m[1])*100 + Number(((m[2] || '')+'00').slice(0,2)) : -1;
+    }
+    function rcYuan(n) {return (n/100).toFixed(2)}
+    function rcText(n) {return rcYuan(n)+' 元'}
+    function rcHistoryCut(record) {
+      const match = /异常订单抵扣\s*[=：:]\s*(\d+(?:\.\d{1,2})?)(?![.\d])/.exec(String(record.remarks || ''));
+      return match && rcCents(match[1]) > 0 ? rcText(rcCents(match[1])) : '';
+    }
 
+    function rcHistoryGross(record) {
+      const match = /抵扣前申请\s*[=：:]\s*(\d+(?:\.\d{1,2})?)(?![.\d])/.exec(String(record.remarks || ''));
+      return match && rcCents(match[1]) > 0 ? rcText(rcCents(match[1])) : '';
+    }
+    // 只读说明。金额、按钮和提现提交沿用原来的账户快照与服务端校验。
+    async function rcBillSummary(venue, snapshot) {
+      const box = rcEl('rc-breakdown');
+      const note = rcEl('rc-bill-note');
+      const intro = rcEl('rc-intro');
+      box.textContent = '';
+      box.hidden = true;
+      note.textContent = '正在核对本场地的账单…';
+      intro.hidden = !snapshot.due;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller && setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch('/api/pay/GetVenueFundChanges.php?abnormal=1&page_size=10', {
+          cache:'no-store', credentials:'same-origin',
+          signal: controller ? controller.signal : undefined
+        });
+        if (!res.ok) throw new Error();
+        const json = await res.json();
+        if (rcState !== snapshot) return;
+        const data = json && json.data;
+        const detail = data && data.bill_details;
+        if (!Number.isSafeInteger(venue) || venue <= 0 || json.code !== 0 ||
+            String(data.venue_id) !== String(venue) || !detail || detail.status !== 'ok' ||
+            (detail.venue_id != null && String(detail.venue_id) !== String(venue)) ||
+            !Array.isArray(detail.rows)) throw new Error();
+        const rows = detail.rows, bills = new Set(), orders = new Set();
+        const keys = ['gross','promo','net','pending','paid','uncredited'];
+        const sum = {gross:0,promo:0,net:0,pending:0,paid:0,uncredited:0};
+        for (const row of rows) {
+          const id = String(row.bill_id), order = String(row.order_id || '').trim();
+          if (row.state === 'review' || String(row.venue_id) !== String(venue) || !/^[1-9]\d*$/.test(id) ||
+              !order || bills.has(id) || orders.has(order)) throw new Error();
+          bills.add(id);
+          orders.add(order);
+          const cents = {};
+          for (const key of keys) {
+            cents[key] = rcCents(row[key]);
+            if (cents[key] < 0 || !Number.isSafeInteger(sum[key]+cents[key])) throw new Error();
+            sum[key] += cents[key];
+          }
+          if (cents.net <= 0 || cents.gross !== cents.promo+cents.net ||
+              cents.net !== cents.pending+cents.paid+cents.uncredited) throw new Error();
+        }
+        if (sum.pending !== snapshot.due) {
+          note.textContent = '明细与当前待扣款不一致，请刷新页面核对。';
+          return;
+        }
+        if (!rows.length) {
+          note.textContent = '本场地尚无异常账单记录。';
+          return;
+        }
+        const parts = [rows.length+' 笔订单', '关联实付 '+rcText(sum.gross),
+                       '已扣推广费 '+rcText(sum.promo), '原应调整 '+rcText(sum.net)];
+        parts.forEach((value, i) => {
+          const part = document.createElement('span');
+          part.textContent = ['','·  ','−  ','=  '][i]+value;
+          box.appendChild(part);
+        });
+        box.hidden = false;
+        if (sum.paid || sum.uncredited) {
+          const progress = [];
+          if (sum.paid) progress.push('已抵扣 '+rcText(sum.paid));
+          if (sum.uncredited) progress.push('入账前已调减 '+rcText(sum.uncredited));
+          progress.push(sum.pending ? '剩余待扣 '+rcText(sum.pending) : '本批已结清');
+          note.textContent = progress.join('，')+'。';
+        } else note.textContent = '';
+      } catch (_) {
+        if (rcState === snapshot) note.textContent = '暂时无法核对汇总，请打开上方「异常账单明细」查看。';
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
 
+    function rcBeginLoad() {
+      rcState = null;
+      rcBtn.disabled = true;
+      rcInput.disabled = true;
+      rcEl('rc-due').hidden = true;
+    }
+    function rcReadAccount(data) {
+      const targeted = [121,185].includes(Number(data.venue_id));
+      const due = rcCents(data.pending_deduction == null && !targeted ? '0' : data.pending_deduction);
+      const version = String(data.deduction_version || '');
+      const rate = Number(data.technical_rate_percent);
+      const limit = rcCents(money(data.available_balance));
+      if (due < 0 || limit < 0 || ((targeted || due || version) && !/^[a-f0-9]{64}$/i.test(version)) ||
+          (due && ![20,40].includes(rate))) throw new Error('待扣款信息未就绪');
+      rcState = {due, version, rate, limit,
+        refund: rcCents(money(data.total_refund || 0)), image: rcCents(money(data.unsettled_image_transmission_fee || 0))};
+      rcEl('rc-due').hidden = !(due || targeted || version);
+      rcEl('rc-remaining').textContent = rcText(due);
+      ['rc-intro','rc-fees','rc-warning'].forEach(id => rcEl(id).hidden = !due);
+      rcEl('rc-due').querySelector('dl').hidden = !due;
+      rcEl('rc-input-label').textContent = due ? '本次申请金额（抵扣前）' : '本次提现金额';
+      rcInput.max = rcYuan(limit);
+      rcInput.value = rcYuan(limit);
+      rcInput.disabled = rcUnknown;
+      updateWithdrawButtonState();
+      if (!rcEl('rc-due').hidden) rcBillSummary(Number(data.venue_id), rcState);
+    }
 
-    // 提交提现申请
-    function applyWithdrawal() {
-      const withdrawButton = document.getElementById('withdraw-button');
-      const statusMessage = document.getElementById('status-message');
-      statusMessage.style.display = 'block';
-      withdrawButton.disabled = true;
-      const withdrawAmount = parseFloat(document.getElementById('withdraw-amount').value);
-      if (isNaN(withdrawAmount) || withdrawAmount <= 0) {
-        // alert('请输入有效的提现金额');
-        showCustomModal('提现提示', '请输入有效的提现金额');
-        withdrawButton.disabled = false;
-        statusMessage.style.display = 'none';
+    function rcQuote() {
+      if (!rcState) return null;
+      const gross = rcCents(rcInput.value);
+      if (gross <= 0 || gross > rcState.limit) return null;
+      const valid = gross > rcState.due;
+      const cut = valid ? rcState.due : 0;
+      const settle = valid ? gross-cut : 0;
+      const service = settle && cut ? Math.round(settle * rcState.rate / 100) : 0;
+      const fee = Math.round(settle * 2 / 100);
+      const arrival = settle - service - fee;
+      return {gross,cut,settle,service,fee,arrival,remaining:rcState.due-cut,
+        debit:valid ? gross+rcState.image+rcState.refund : 0, valid:valid && arrival > 0};
+    }
+    function updateWithdrawButtonState() {
+      const q = rcQuote();
+      rcBtn.disabled = rcSending || rcUnknown || !q || !q.valid || !!rcConfirm;
+      rcBtn.textContent = q && q.cut ? '提现并抵扣' : '立即提现';
+      if (!rcState || !rcState.due) return;
+      rcEl('rc-cut').textContent = q && q.valid ? rcText(q.cut) : '0.00 元';
+      rcEl('rc-left').textContent = rcText(q ? q.remaining : rcState.due);
+      rcEl('rc-settlement').textContent = q ? rcText(q.settle) : '0.00 元';
+      rcEl('rc-arrival').textContent = q ? rcText(q.arrival) : '0.00 元';
+      rcEl('rc-fees').textContent = q && q.valid
+          ? '预计技术服务费 '+rcText(q.service)+'，提现手续费 '+rcText(q.fee)+'。' : '';
+      rcEl('rc-warning').textContent = rcState.limit <= rcState.due
+          ? '可申请金额不足，暂不扣款、不提交。金额达到 '+rcText(rcState.due+1)+' 后可申请提现。'
+          : !q || !q.valid ? '请输入 '+rcText(rcState.due+1)+' 至 '+rcText(rcState.limit)+'，最多两位小数。本次不扣款、不提交。'
+          : '';
+    }
+
+    function rcDismiss() {
+      rcConfirm = null;
+      rcEl('rc-confirm').hidden = true;
+      updateWithdrawButtonState();
+      rcBtn.focus();
+    }
+    rcEl('rc-cancel').onclick = rcDismiss;
+    rcEl('rc-confirm').addEventListener('keydown',event=>{
+      if (event.key === 'Escape') rcDismiss();
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        (document.activeElement === rcEl('rc-cancel') ? rcEl('rc-agree') : rcEl('rc-cancel')).focus();
+      }
+    });
+    rcEl('rc-agree').onclick = () => {
+      const plan = rcConfirm;
+      if (!plan || rcSending) return;
+      rcConfirm = null;
+      rcEl('rc-confirm').hidden = true;
+      if (rcState !== plan.state || rcCents(rcInput.value) !== plan.q.gross) {
+        updateWithdrawButtonState();
+        showCustomModal('金额已变化','请重新核对金额。');
         return;
       }
-      const url = 'https://open.rcwulian.cn/api/pay/ApplyWithdrawal.php';
-    //   const data = { amount: withdrawAmount };
-      const unsettledImageFeeEl = document.getElementById('unsettled-image-fee-total');
-      const unsettledImageIdsEl = document.getElementById('unsettled-image-ids');
-    
+      rcSend(plan.q);
+    };
+
+    function applyWithdrawal() {
+      if (rcSending || rcUnknown || rcConfirm || !rcState) return;
+      const q = rcQuote();
+      if (!q || !q.valid) {updateWithdrawButtonState();return}
+      if (!q.cut) {rcSend(q);return}
+      rcConfirm = {q,state:rcState};
+      rcBtn.disabled = true;
+      const lines = [
+        '本次申请金额  '+rcText(q.gross),
+        '异常订单抵扣  '+rcText(q.cut),
+        '抵扣后仍待扣  '+rcText(q.remaining)
+      ];
+      lines.push('参与结算  '+rcText(q.settle), '技术服务费  '+rcText(q.service),
+                   '提现手续费  '+rcText(q.fee), '预计到账  '+rcText(q.arrival));
+      if (rcState.refund) lines.push('另扣退款  '+rcText(rcState.refund));
+      if (rcState.image) lines.push('另扣图传  '+rcText(rcState.image));
+      lines.push('本次账户共扣  '+rcText(q.debit));
+      rcEl('rc-confirm-title').textContent = '确认提现并抵扣？';
+      rcEl('rc-confirm-text').textContent = lines.join('\n');
+      rcEl('rc-agree').textContent = '确认提现并抵扣';
+      rcEl('rc-confirm').hidden = false;
+      rcEl('rc-cancel').focus();
+    }
+
+    async function rcSend(q) {
+      if (rcSending || rcUnknown || !rcState || !q.valid) return;
+      rcSending = true;
+      rcBtn.disabled = true;
+      rcInput.disabled = true;
+      const status = rcEl('status-message');
+      status.textContent = '正在申请提现…';
+      status.style.display = 'block';
       const data = {
-        amount: withdrawAmount,
-        unsettled_image_transmission_fee: unsettledImageFeeEl ? unsettledImageFeeEl.value : 0,
-        unsettled_image_ids: unsettledImageIdsEl ? unsettledImageIdsEl.value : '[]'
+        amount:rcYuan(q.gross),
+        unsettled_image_transmission_fee:rcEl('unsettled-image-fee-total') ? rcEl('unsettled-image-fee-total').value : '0',
+        unsettled_image_ids:rcEl('unsettled-image-ids') ? rcEl('unsettled-image-ids').value : '[]',
+        deduction_version:rcState.version,
+        deduction_mode:'withdraw',
+        expected_cut:rcYuan(q.cut)
       };
-      fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
-        },
-        body: new URLSearchParams(data).toString()
-      })
-        .then(response => response.json())
-          .then(data => {
-          statusMessage.style.display = 'none';
-          if (data.code === 0) {
-            // alert('提现申请成功');
-            showCustomModal('提现申请成功', '提现申请已提交，请等待平台处理。');
-            loadAccountInfo();
-            loadWithdrawalRecords();
-          } else if (data.code === 1005) {
-            // alert('场地已被封禁，无法提现，请联系运营处理');
-            showCustomModal('无法提现', '场地已被封禁，无法提现，请联系运营处理。');
-          } else if (data.code === 1009) {
-            showCustomModal('提现提示', data.msg || '当前属于打款期间，暂时不能提现。');
-            updateWithdrawButtonState();
-          } else if (data.code === 1008) { // ★ 新增
-        //   alert(`超过可提现额度：
-        //     账户余额：${data.data.account_balance} 元
-        //     冻结金额：${data.data.frozen_amount} 元
-        //     退款金额：${data.data.total_refund || 0} 元
-        //     待复核订单：${data.data.lock_amount || 0} 电池
-        //     可提现：${data.data.available_balance} 元`);
-            showCustomModal(
-              '超过可提现额度',
-              `账户余额：${data.data.account_balance} 元
-            冻结金额：${data.data.frozen_amount} 元
-            退款金额：${data.data.total_refund || 0} 元
-            待复核订单：${data.data.lock_amount || 0} 电池
-            可提现：${data.data.available_balance} 元`
-            );
-          } else {
-            // alert('提现申请失败，请稍后重试');
-            showCustomModal('提现失败', '提现申请失败，请稍后重试。');
-          }
-        })
-        .catch(error => {
-          console.error('提现申请失败:', error);
-          statusMessage.style.display = 'none';
-        //   alert('提现申请失败，请重试');
-        showCustomModal('提现失败', '提现申请失败，请重试。');
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timeout = controller && setTimeout(() => controller.abort(),30000);
+      try {
+        const res = await fetch('/api/pay/ApplyWithdrawal.php', {
+          method:'POST', signal:controller ? controller.signal : undefined, credentials:'same-origin', cache:'no-store',
+          headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'},
+          body:new URLSearchParams(data).toString()
         });
+        if (!res.ok) throw new Error('提交未确认');
+        const json = await res.json();
+        if (json.code === 0) {
+          if (!q.cut) {
+            showCustomModal('提现申请成功','提现申请已提交，请等待平台处理。');
+          } else {
+            const detail = json.data || {};
+            if (rcCents(detail.deduction_amount)!==q.cut || rcCents(detail.remaining_due)!==q.remaining ||
+                rcCents(detail.actual_amount)<0) throw new Error('待扣结果未确认');
+            const lines = ['本次已抵扣 '+money(detail.deduction_amount)+' 元，剩余待扣 '+money(detail.remaining_due)+' 元。'];
+            if (detail.new_balance != null) lines.push('扣后账户余额 '+money(detail.new_balance)+' 元。');
+            lines.push('预计到账 '+money(detail.actual_amount)+' 元，请等待平台处理。');
+            showCustomModal('提现申请已提交',lines.join('\n'));
+          }
+        } else if (typeof json.code === 'number' && json.code !== 500) {
+          showCustomModal('未能提交',json.msg || '请刷新并核对金额后重试。');
+        } else throw new Error('提交未确认');
+      } catch (_) {
+        rcUnknown = true;
+        showCustomModal('提交结果未确认','请先核对场地流水和提现记录，切勿重复提交。');
+      } finally {
+        if (controller) clearTimeout(timeout);
+        rcSending = false;
+        status.style.display = 'none';
+        loadAccountInfo();
+        loadWithdrawalRecords();
+      }
     }
 
     // 获取提现记录
     function loadWithdrawalRecords() {
-      const url = 'https://open.rcwulian.cn/api/pay/getWithdrawalRecords.php';
-      fetch(url)
+      const url = '/api/pay/getWithdrawalRecords.php';
+      fetch(url,{cache:"no-store"})
         .then(response => response.json())
         .then(data => {
           if (data.code === 0 && data.data && data.data.length > 0) {
@@ -608,13 +849,16 @@ function updateWithdrawButtonState() {
         const item = document.createElement('div');
         item.classList.add('record-item');
         item.innerHTML = `
-          <span class="record-title">提现编号：${record.id}</span>
-          <span>账户姓名：${record.account_name}</span>
-          <span>提现金额：${record.withdrawal_amount} 元</span>
-          <span>技术服务费：${record.technical_service_fee} 元</span>
-          <span>提现手续费：${record.withdrawal_fee} 元</span>
-          <span>实际打款：${record.actual_amount} 元</span>
-          <span>申请时间：${record.application_time}</span>
+          <span class="record-title">提现编号：${esc(record.id)}</span>
+          <span>账户姓名：${esc(record.account_name)}</span>
+          ${rcHistoryGross(record) ? `<span>抵扣前申请 ${rcHistoryGross(record)}</span>` : ''}
+          ${rcHistoryCut(record) ? `<span>异常订单抵扣 ${rcHistoryCut(record)}</span>` : ''}
+          <span>${rcHistoryCut(record) ? '参与结算' : '提现金额'}：${money(record.withdrawal_amount)} 元</span>
+          ${rcHistoryCut(record) && record.total_debit_amount != null ? `<span>账户共扣 ${money(record.total_debit_amount)} 元</span>` : ''}
+          <span>技术服务费：${esc(record.technical_service_fee)} 元</span>
+          <span>提现手续费：${esc(record.withdrawal_fee)} 元</span>
+          <span>实际打款：${esc(record.actual_amount)} 元</span>
+          <span>申请时间：${esc(record.application_time)}</span>
          <span>打款状态：${record.payout_status  == 1 ? '已打款' : '未打款'}</span>
           <span>申请状态：${record.application_status == 0 ? '待处理' : (record.application_status == 1 ? '已处理' : (record.application_status == 2 ? '已打款' : '拒绝'))}</span>
         `;

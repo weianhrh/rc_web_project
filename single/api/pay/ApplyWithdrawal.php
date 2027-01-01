@@ -271,6 +271,10 @@ if ($withdraw_type === 'gift') {
     }
 }
 
+// RC_PENDING_ON_WITHDRAW_V3. 此处只接收普通提现，礼物在前段已返回。
+require_once __DIR__.'/RC165295Withdraw.php';
+rc3Dispatch($database->getConnection(),$venue_id,$uid,$_POST);
+
 // ★ 读取 Redis 冻结总额
 $redis = new RedisHelper();
 $redis->connect();
@@ -385,7 +389,11 @@ logMessage_frozen(
     "账户余额: {$account_balance}, 基础可提现余额: {$available_balance}, 冻结金额: {$frozen_amount}, 退款扣减: {$totalRefundToDeduct}, 锁定金额: {$totalLockAmount}"
 );
 try {
-    $database->beginTransaction();
+    if (in_array($venue_id,[121,185],true)) {
+        if (!$database->getConnection()->begin_transaction()) throw new Exception('暂时无法开启事务');
+    } else {
+        $database->beginTransaction();
+    }
 
     // ✅ 最小并发锁：事务内重新锁定资金行，避免并发提现读取旧余额
     $fundsLockRows = $database->query("
@@ -399,6 +407,14 @@ try {
         throw new Exception('资金账号不存在');
     }
 
+    if (in_array($venue_id,[121,185],true)) {
+        try {
+            rc165295Check(count($fundsLockRows)===1 && rc3Pending($database->getConnection(),$venue_id,true)[0]===0,'待扣款已变化，请刷新重新确认');
+        } catch (Throwable $e) {
+            $database->rollBack();
+            rc3Error($e);
+        }
+    }
     // 覆盖事务外读取的旧余额
     $account_balance = (float)$fundsLockRows[0]['account_balance'];
     // ✅ 事务内重新锁定退款记录，避免并发重复扣同一批退款

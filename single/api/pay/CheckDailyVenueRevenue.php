@@ -42,7 +42,11 @@ try {
         jsonResponse(400, '参数错误');
     }
 
-    $database->beginTransaction();
+    if (in_array((int)$venue_id, [121,185], true)) {
+        if (!$conn->begin_transaction()) throw new RuntimeException('开启入账事务失败');
+    } else {
+        $database->beginTransaction();
+    }
 
     // 锁定提现账户余额行，确认该场地已绑定提现账号
     $fundStmt = $conn->prepare("
@@ -215,7 +219,12 @@ try {
 
     $checkStmt->close();
 
-    $database->commit();
+    // RC_ACCOUNT_ONLY_V3
+    if (in_array((int)$venue_id, [121,185], true)) {
+        if (!$conn->commit()) throw new RuntimeException('入账提交未确认，请核对资金流水');
+    } else {
+        $database->commit();
+    }
 
     jsonResponse(0, '核对成功', [
         'venue_id' => $venue_id,

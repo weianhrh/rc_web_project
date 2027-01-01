@@ -5,91 +5,446 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0" />
 <title>场地流水变动记录</title>
 <style>
-:root{--primary:#5b8cff;--primary-dark:#4a77e4;--muted:#7f8fa4;--bg-start:#f8f9ff;--bg-end:#f0f3ff;--card:#fff;--border:#dfe5f2;--text:#263238;--danger:#d93025;--success:#0f9d58;--warning:#b45309;--warning-bg:#fff7ed;--warning-border:#fed7aa;--shadow:0 4px 24px rgba(91,140,255,.08)}
-*{box-sizing:border-box;margin:0;padding:0;font-family:"PingFang SC",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-body{min-height:100vh;background:linear-gradient(135deg,var(--bg-start),var(--bg-end));padding:20px;color:var(--text)}
-.container{max-width:1200px;margin:0 auto}.card{background:var(--card);border-radius:12px;box-shadow:var(--shadow);padding:20px;margin-bottom:18px}
-.header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid var(--primary);padding-bottom:12px;margin-bottom:18px}.title{font-size:24px;font-weight:700}
-.back-btn{border:1px solid var(--primary);color:var(--primary);background:#fff;border-radius:8px;padding:9px 14px;cursor:pointer;font-size:14px}.back-btn:hover{background:#f4f7ff}
-.filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) auto;gap:12px;align-items:end}.field label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}.field input,.field select{width:100%;height:40px;border:1px solid var(--border);border-radius:8px;padding:0 10px;background:#fff;color:var(--text)}
-.search-btn{height:40px;border:0;border-radius:8px;background:var(--primary);color:#fff;padding:0 18px;cursor:pointer;font-size:15px}.search-btn:hover{background:var(--primary-dark)}
-.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.kpi{border:1px solid var(--border);border-radius:10px;padding:14px;background:#fff}.kpi.problem{border-color:var(--warning-border);background:var(--warning-bg)}.kpi .label{font-size:13px;color:var(--muted);margin-bottom:8px}.kpi .value{font-size:22px;font-weight:700}.kpi.problem .value{color:var(--warning)}
-.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:980px}th,td{padding:12px 10px;border-bottom:1px solid #edf1f7;text-align:left;font-size:14px;white-space:nowrap}th{color:#526173;background:#f8faff;font-weight:600}tbody tr:hover{background:#fbfcff}
-.problem-row{background:#fff7ed}.problem-row:hover{background:#ffedd5}.amount-revenue{color:var(--success);font-weight:700}.amount-withdrawal{color:var(--danger);font-weight:700}.problem-badge{display:inline-flex;align-items:center;border:1px solid var(--warning-border);border-radius:999px;background:#ffedd5;color:var(--warning);font-weight:700;padding:2px 8px;margin-right:6px}
-.empty,.loading{padding:34px 0;text-align:center;color:var(--muted)}.error{color:var(--danger);font-size:14px;margin-top:10px;min-height:20px}.pager{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:14px}.pager button{border:1px solid var(--border);background:#fff;border-radius:8px;padding:8px 12px;cursor:pointer}.pager button:disabled{color:#b4bdcc;background:#f5f7fb;cursor:not-allowed}.page-info{font-size:14px;color:var(--muted)}
-@media (max-width:760px){body{padding:12px}.card{padding:16px;border-radius:10px}.header{align-items:flex-start;flex-direction:column}.title{font-size:20px}.filters{grid-template-columns:1fr}.summary{grid-template-columns:1fr}.pager{justify-content:center}}
+:root{--blue:#3c69d6;--sub:#5d6d83;--edge:#dee5ef;--text:#22334b;--negative:#b3332d;--positive:#067450;--warn:#97501b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:#f5f7fc;color:var(--text);padding:20px;font-variant-numeric:tabular-nums}
+main{max-width:1200px;margin:auto}
+.card{padding:20px;border:1px solid #e6ebf3;border-radius:12px;box-shadow:0 3px 16px rgba(33,60,105,.035);background:white}
+.header,.pager,.scope{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.header{margin-bottom:16px}
+h1{font-size:22px}
+button,select,input{font:inherit;height:40px;border:1px solid #ced9e8;background:white;color:var(--text);border-radius:7px;padding:0 12px}
+button,select{cursor:pointer}
+button:hover:not(:disabled){background:#f2f6ff}
+button:disabled{color:#8290a7;background:#f7f9fc;cursor:default}
+.back{border-color:#c6d6f5;color:var(--blue)}
+.filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) auto;gap:12px;align-items:end}
+label{min-width:0;color:var(--sub);font-size:13px}
+input,select{width:100%;min-width:0;display:block;font-size:14px;margin-top:5px;padding:0 6px}
+button.search{color:white;background:var(--blue);border:0;padding:0 19px}
+button.search:hover:not(:disabled){background:#2c57c4}
+#dataStatus.active{border-color:#de9953;color:var(--warn);background:#fffaef;font-weight:600}
+#error{color:var(--negative);margin-top:10px;overflow-wrap:anywhere}
+#error:empty{display:none}
+.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0}
+.kpi{border:1px solid var(--edge);border-radius:10px;padding:14px;background:#fff;color:var(--sub);font-size:13px;min-width:0}
+.value{display:block;font-size:21px;color:var(--text);font-weight:700;margin-top:4px;overflow-wrap:anywhere}
+.kpi.problem{background:#fff8ef;border-color:#f4d5b6}
+.kpi.problem .value{color:var(--warn)}
+.scope{margin-bottom:12px;color:var(--sub);font-size:13px}
+.scope strong{font-size:16px;color:var(--text)}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{padding:12px 8px;text-align:left;vertical-align:top;word-break:normal;overflow-wrap:anywhere;border-bottom:1px solid #e9eef6}
+th{font-size:13px;color:var(--sub);font-weight:500;background:#f5f8fc}
+tbody tr:hover{background:#f8faff}
+th:nth-child(1){width:13%}th:nth-child(2){width:12%}th:nth-child(3),th:nth-child(4),th:nth-child(5){width:14%}
+th.numeric,td.numeric{text-align:right}
+th:last-child,td:last-child{padding-left:20px}
+small,.remark{display:block;font-size:12px;line-height:1.6;color:var(--sub);margin-top:4px}
+.remark{font-size:13px;white-space:pre-line}
+.problem-row{background:#fffcf6}
+.problem-row:hover{background:#fff7e9}
+.amount-revenue,.amount-withdrawal{font-weight:700}
+.amount-revenue{color:var(--positive)}
+.amount-withdrawal{color:var(--negative)}
+.badge{display:inline-block;border-radius:4px;background:#ffedce;color:var(--warn);padding:2px 6px;font-size:12px;margin-top:4px}
+.empty{padding:36px 0;text-align:center;color:var(--sub)}
+.pager{justify-content:flex-end;margin-top:14px;font-size:13px;color:var(--sub)}
+.note{margin-top:12px;color:var(--sub);font-size:13px}
+@media(max-width:1000px){
+  body{padding:12px}.card{padding:15px}.filters{grid-template-columns:repeat(3,minmax(0,1fr))}.summary{gap:8px}.value{font-size:18px}
+  table,tbody,td{display:block;width:100%}
+  thead{display:none}
+  tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid var(--edge);border-radius:9px;margin:9px 0;padding:12px;gap:10px 8px}
+  .problem-row{border-color:#efd8b6}
+  td,td:last-child{padding:0;border:0;min-width:0}
+  td.time{grid-column:1/-1;grid-row:3;display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;font-size:12px;color:var(--sub)}
+  td.time small{display:inline;margin:0}
+  td.detail,.empty{grid-column:1/-1}
+  td.detail{border-top:1px solid var(--edge);padding-top:8px;font-size:13px}
+  td.type{grid-column:1;grid-row:1;font-weight:600;font-size:15px}
+  td.movement{grid-column:2;grid-row:1;font-size:16px}
+  td.before{grid-column:1;grid-row:2;text-align:left}
+  td.after{grid-column:2;grid-row:2}
+  td.balance:before{content:attr(data-label);display:block;color:var(--sub);font-size:12px}
+  .badge{display:block;width:fit-content;font-weight:400}
+}
+@media(max-width:650px){
+  body{padding:8px}.card{padding:12px}.header{margin-bottom:12px}h1{font-size:18px}.back{font-size:13px;padding:0 8px}
+  .filters,.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{gap:8px}
+  .summary{margin:10px 0}.kpi{padding:10px}.kpi,.note,.scope{font-size:12px}.value{font-size:17px}
+  .scope{gap:4px}.scope strong{font-size:15px}.pager{justify-content:center;gap:6px}.pager button{padding:0 9px}
+  td.type{font-size:14px}
+}
+/* 账单与流水分开，账单覆盖本批全部账期。 */
+[hidden]{display:none!important}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.topbar h1{margin-right:auto}
+.view{display:flex;align-items:center;gap:8px}
+.view select{width:auto;height:38px;margin:0;padding:0 10px}
+.filters{grid-template-columns:repeat(4,minmax(0,1fr)) auto}
+.ledger-filters{margin-top:14px;padding-top:14px;padding-bottom:14px}
+#billPanel{border-top:3px solid var(--blue)}
+.bill-head,.ledger-head,.bill-name{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
+.bill-head h2,.ledger-head h2{font-size:18px;letter-spacing:.01em}
+.ledger-head h2{font-size:16px}
+.bill-head,.ledger-head{margin-bottom:10px}
+.bill-head .caption,.ledger-head .caption,.bill-tip,.order-date,.bill-figures dt,.detail-label{font-size:13px;color:var(--sub)}
+.bill-head .caption{margin-left:auto}
+.bill-name{justify-content:flex-start}
+.site{display:inline-block;font-size:13px;color:#2d59ac;background:#edf3ff;padding:3px 8px;border-radius:5px}
+.reason{line-height:1.65;font-size:14px;max-width:84em}
+.bill-figures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;overflow:hidden;background:#dfe8f5;border-radius:9px;margin:14px 0 10px;border:1px solid #dfe8f5}
+.bill-figures>div{padding:12px 16px;background:#f7faff}
+.bill-figures .due{background:#fff6e7}
+.bill-figures .due dt,.bill-figures .due dd{color:#90400e}
+.bill-figures dd{font-size:20px;font-weight:700;margin-top:3px;overflow-wrap:anywhere}
+.bill-tip strong{color:#8a410f}
+.bill-tip,.reason,.caption,.order,.charge{overflow-wrap:anywhere}
+.order{border:1px solid #dbe3ef;margin-top:12px;border-radius:9px}
+.order summary{list-style:none;display:grid;align-items:center;grid-template-columns:minmax(220px,1.1fr) minmax(270px,1.45fr) minmax(120px,.6fr) 92px;gap:10px 18px;position:relative;cursor:pointer;padding:14px 16px}
+.order summary::-webkit-details-marker{display:none}
+.order summary:hover{background:#fafcff;border-radius:9px}
+.order summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:9px}
+.order-date{display:block;font-weight:500}
+.order-id{display:block;margin-top:3px;font-weight:600;line-height:1.55}
+.formula{display:grid;grid-template-columns:auto auto auto auto auto;align-items:center;gap:8px}
+.formula span{color:var(--sub);font-size:13px}
+.formula b{display:block;margin-top:3px;color:var(--text);font-size:15px;font-weight:600}
+.formula .net b{color:#2859b6}
+.formula i{font-style:normal;font-weight:500;font-size:16px;color:#6c7b91}
+.status{display:block;color:var(--sub);font-size:13px}
+.status .pill{display:inline-block;font-weight:600;background:#e8f5f0;color:#046c50;padding:3px 8px;font-size:12px;border-radius:5px}
+.status .wait{background:#fff0d5;color:#985008}
+.status .check{background:#ffe9e4;color:#a8381d}
+.status .rem{display:block;margin-top:3px}
+.toggle{color:var(--blue);font-size:13px;text-align:right;font-weight:500}
+.toggle::before{content:'展开明细'}
+.toggle::after{display:inline-block;content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 9px}
+.order[open] .toggle::before{content:'收起明细'}
+.order[open] .toggle::after{transform:rotate(225deg);margin-bottom:-1px}
+.order-body{padding:14px 16px;background:#f8faff;border-top:1px solid #e1e8f2;border-radius:0 0 9px 9px}
+.order-info{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:14px}
+.order-info dt{color:var(--sub);font-size:12px;margin-bottom:4px}
+.order-info dd{font-size:14px;font-weight:500}
+.order-amounts{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:10px;font-size:13px}
+.order-amounts span{color:var(--sub)}
+.order-amounts b{font-weight:600;color:var(--text);margin-left:6px}
+.order-events{border-top:1px solid #dde5f1;margin-top:12px;padding-top:10px;font-size:13px}
+.charge{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px 10px;align-items:center}
+.charge+.charge{border-top:1px solid var(--edge);margin-top:8px;padding-top:8px}
+.charge .cut{color:var(--negative)}
+.charge span:last-child{text-align:right}
+.unavailable{font-size:14px;color:var(--sub)}
+@media(max-width:1000px){
+ .filters{grid-template-columns:repeat(4,minmax(0,1fr)) auto}
+ .order summary{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px}
+ .status{grid-column:1;grid-row:2;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+ .status .rem{margin-top:0}
+ .toggle{grid-column:2;grid-row:2}
+ .order-info{grid-template-columns:1fr 1fr}
+ .charge{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .charge span:nth-child(even){text-align:right}
+ .bill-figures dd{font-size:18px}
+ .bill-figures>div{padding:10px}
+}
+@media(max-width:720px){
+ .topbar{margin:4px 2px 10px;gap:8px}
+ .topbar h1{font-size:18px}
+ .topbar .back{height:34px;font-size:13px;padding:0 8px}
+ .topbar .view{order:3;width:100%;font-size:13px}
+ .topbar .view select{height:34px;flex:1}
+ .ledger-head,.bill-head{gap:5px;margin-bottom:8px}
+ .ledger-head .caption,.bill-head .caption{font-size:12px;margin:0}
+ .bill-head h2{font-size:16px}
+ .site{font-size:12px;padding:2px 6px}
+ .reason,.bill-tip{font-size:13px;line-height:1.6}
+ .bill-figures{grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0}
+ .bill-figures dt{font-size:12px}
+ .bill-figures dd{font-size:17px;line-height:1.4}
+ .order summary{grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:10px}
+ .order-id{font-size:13px}
+ .order-ref{grid-column:1/-1;grid-row:1}
+ .formula{grid-row:2;grid-column:1/-1;padding:6px 0;border-top:1px solid #edf0f6;border-bottom:1px solid #edf0f6;gap:4px}
+ .formula span,.status,.toggle{font-size:12px}
+ .formula b{font-size:14px}
+ .status,.toggle{grid-row:3}
+ .toggle::after{margin-left:6px}
+ .order-body{padding:10px}
+ .order-info{grid-template-columns:1fr;gap:6px}
+ .order-info>div,.order-amounts span{display:flex;gap:6px;justify-content:space-between}
+ .order-info dt{margin:0}
+ .order-info dd,.order-amounts b{font-size:12px;text-align:right}
+ .order-amounts{display:grid;grid-template-columns:1fr;gap:6px;margin-top:6px;font-size:12px}
+ .order-events,.order-events .detail-label,.charge small{font-size:12px}
+ .charge{grid-template-columns:1fr 1fr}
+ .charge span:last-child{grid-column:1/-1;text-align:left}
+ .filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ button.search{grid-column:1/-1}
+}
 </style>
 </head>
 <body>
-<div class="container">
-  <div class="card">
-    <div class="header">
-      <div class="title">场地流水变动记录</div>
-      <button class="back-btn" type="button" onclick="location.href='PaymentDisbursement.html'">返回提现申请</button>
+<main>
+  <header class="topbar">
+    <h1>场地流水变动记录</h1>
+    <label class="view">数据状态<select id="dataStatus"><option value="">全部数据</option><option value="abnormal">异常数据</option></select></label>
+    <button class="back" type="button" onclick="location.href='PaymentDisbursement.html'">返回提现申请</button>
+  </header>
+  <section class="card" id="billPanel" aria-label="异常账单明细" hidden>
+    <div class="bill-head">
+      <div class="bill-name"><h2>异常账单明细</h2><span class="site" id="billVenue"></span></div>
+      <span class="caption">本批全部账期 · 不受下方流水筛选影响</span>
     </div>
-    <div class="filters">
-      <div class="field"><label for="changeType">变动类型</label><select id="changeType"><option value="">全部</option><option value="revenue">收益入账</option><option value="withdrawal">提现出账</option></select></div>
-      <div class="field"><label for="dataStatus">数据状态</label><select id="dataStatus"><option value="">全部数据</option><option value="abnormal">异常数据</option></select></div>
-      <div class="field"><label for="startDate">开始日期</label><input id="startDate" type="date" /></div>
-      <div class="field"><label for="endDate">结束日期</label><input id="endDate" type="date" /></div>
-      <div class="field"><label for="pageSize">每页条数</label><select id="pageSize"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></div>
-      <button class="search-btn" type="button" onclick="reload()">查询</button>
+    <div id="bills" aria-live="polite"></div>
+  </section>
+  <section class="card ledger-filters">
+    <div class="ledger-head">
+      <h2 id="ledgerTitle">场地资金流水</h2>
+      <span class="caption">按资金实际变动时间筛选</span>
     </div>
-    <div id="error" class="error"></div>
-  </div>
-  <div class="card">
-    <div class="summary">
-      <div class="kpi"><div class="label">收益入账合计</div><div id="revenueTotal" class="value">--</div></div>
-      <div class="kpi"><div class="label">流水记录数</div><div id="recordTotal" class="value">--</div></div>
-      <div class="kpi problem"><div class="label">异常数据数</div><div id="abnormalTotal" class="value">--</div></div>
+    <form class="filters" id="filters">
+      <label>变动类型<select id="changeType"><option value="">全部</option><option value="revenue">收益及抵扣</option><option value="withdrawal">提现出账</option></select></label>
+      <label>开始日期<input id="startDate" type="date" /></label>
+      <label>结束日期<input id="endDate" type="date" /></label>
+      <label>每页条数<select id="pageSize"><option>20</option><option>50</option><option>100</option></select></label>
+      <button class="search" type="submit">查询</button>
+    </form>
+    <div id="error" role="alert"></div>
+  </section>
+  <section class="summary" aria-label="流水汇总" aria-live="polite">
+    <div class="kpi problem"><span id="deductLabel">异常扣款合计</span><strong id="deductTotal" class="value">--</strong></div>
+    <div class="kpi">收益净变动<strong id="revenueTotal" class="value">--</strong></div>
+    <div class="kpi">流水记录数<strong id="recordTotal" class="value">--</strong></div>
+    <div class="kpi">异常记录数<strong id="abnormalTotal" class="value">--</strong></div>
+  </section>
+  <section class="card">
+    <div class="scope">
+      <strong id="venue">本场地流水</strong>
+      <span id="scope"></span>
     </div>
-  </div>
-  <div class="card">
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>ID</th><th>类型</th><th>变动金额</th><th>变动后余额</th><th>变动时间</th><th>收益账期</th><th>原因</th><th>来源</th><th>操作人</th><th>备注</th></tr></thead>
-        <tbody id="tbody"><tr><td colspan="10" class="loading">加载中...</td></tr></tbody>
-      </table>
-    </div>
-    <div class="pager"><button id="prevBtn" type="button" onclick="changePage(-1)">上一页</button><span id="pageInfo" class="page-info">--</span><button id="nextBtn" type="button" onclick="changePage(1)">下一页</button></div>
-  </div>
-</div>
+    <table>
+      <thead><tr><th>变动时间</th><th>类型</th><th class="numeric">变动金额</th><th class="numeric">变动前余额</th><th class="numeric">变动后余额</th><th>原因及关联记录</th></tr></thead>
+      <tbody id="tbody"><tr><td colspan="6" class="empty">加载中…</td></tr></tbody>
+    </table>
+    <p id="note" class="note"></p>
+    <nav class="pager" aria-label="分页">
+      <button id="prevBtn" disabled type="button">上一页</button>
+      <span id="pageInfo">--</span>
+      <button id="nextBtn" disabled type="button">下一页</button>
+    </nav>
+  </section>
+</main>
 <script>
+'use strict';
 const API_URL='/api/pay/GetVenueFundChanges.php';
 const PROBLEM_SOURCE='存在问题订单';
-let currentPage=1,total=0;
-const els={changeType:document.getElementById('changeType'),dataStatus:document.getElementById('dataStatus'),startDate:document.getElementById('startDate'),endDate:document.getElementById('endDate'),pageSize:document.getElementById('pageSize'),error:document.getElementById('error'),tbody:document.getElementById('tbody'),revenueTotal:document.getElementById('revenueTotal'),recordTotal:document.getElementById('recordTotal'),abnormalTotal:document.getElementById('abnormalTotal'),pageInfo:document.getElementById('pageInfo'),prevBtn:document.getElementById('prevBtn'),nextBtn:document.getElementById('nextBtn')};
-function money(v){return Number(v||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}
-function text(v){return String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))}
-function typeName(t){return t==='withdrawal'?'提现出账':'收益入账'}
-function isProblem(row){return row.source_type===PROBLEM_SOURCE}
-function sourceText(row){const parts=[];if(row.source_type)parts.push(row.source_type);if(row.source_id)parts.push(`#${row.source_id}`);return parts.length?parts.join(' '):'--'}
-function sourceHtml(row){return isProblem(row)?`<span class="problem-badge">${text(row.source_type)}</span>`:text(sourceText(row))}
-function params(){const q=new URLSearchParams();q.set('page',currentPage);q.set('page_size',els.pageSize.value);if(els.changeType.value)q.set('change_type',els.changeType.value);if(els.dataStatus.value==='abnormal')q.set('abnormal','1');if(els.startDate.value)q.set('start_date',els.startDate.value);if(els.endDate.value)q.set('end_date',els.endDate.value);return q.toString()}
-async function loadData(){els.error.textContent='';els.tbody.innerHTML='<tr><td colspan="10" class="loading">加载中...</td></tr>';try{const res=await fetch(`${API_URL}?${params()}`,{credentials:'include'});const json=await res.json();if(json.code!==0)throw new Error(json.msg||'查询失败');render(json.data||{})}catch(err){els.error.textContent=err.message||'网络异常，请稍后重试';els.tbody.innerHTML='<tr><td colspan="10" class="empty">暂无数据</td></tr>';renderPager(0,1,Number(els.pageSize.value))}}
+const el=id=>document.getElementById(id);
+let page=1,seq=0;
+function text(v){
+  return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// 仅以整分计算差额。缺值不显示成 0。
+function cents(value){
+  const m=/^(-?)([0-9]+)(?:[.]([0-9]{1,2}))?$/.exec(String(value??''));
+  if(!m)return null;
+  const n=Number(m[2])*100+Number((m[3]||'').padEnd(2,'0'));
+  return Number.isSafeInteger(n)?(m[1]?-n:n):null;
+}
+function money(n){
+  if(!Number.isSafeInteger(n))return '—';
+  const abs=Math.abs(n);
+  return (n<0?'-':'')+Math.floor(abs/100).toLocaleString('zh-CN')+'.'+String(abs%100).padStart(2,'0')+' 元';
+}
+function isDebit(r){
+  return r.source_type===PROBLEM_SOURCE && r.change_type==='revenue' && cents(r.change_amount)<0;
+}
+function entry(r){
+  const problem=r.source_type===PROBLEM_SOURCE;
+  const amount=cents(r.change_amount),after=cents(r.balance_after_change);
+  const debit=isDebit(r),withdraw=r.change_type==='withdrawal';
+  const negative=withdraw||amount<0;
+  const before=debit && after!==null ? after-amount : null;
+  let kind=withdraw?'提现出账':negative?'收益冲正':'收益入账';
+  if(debit && r.change_reason==='异常订单提现抵扣')kind='提现抵扣';
+  if(debit && r.change_reason==='异常订单收益抵扣')kind='入账抵扣';
+  const movement=amount===null?'—':(amount===0?'':negative?'-':'+')+money(Math.abs(amount));
+  const source=r.source_type==='RC165295Withdraw'?'提现单':debit && (r.is_bill_adjustment || String(r.remarks||'').startsWith('RC165295 /')) ? '原日账' : (problem?'来源':r.source_type);
+  const related=[source,r.source_id?'#'+r.source_id:''].filter(Boolean).join(' ');
+  const info=[related,r.revenue_date?'账期 '+r.revenue_date:''].filter(Boolean);
+  const remark=String(r.remarks||'').replace(/^RC165295\s*\/\s*/,'');
+  return `<tr${problem?' class="problem-row"':''}>
+    <td class="time">${text(r.change_date||'—')}<small>流水 #${text(r.id)}</small></td>
+    <td class="type">${kind}${problem?'<span class="badge">存在问题订单</span>':''}</td>
+    <td class="numeric movement ${negative?'amount-withdrawal':'amount-revenue'}">${movement}</td>
+    <td class="numeric balance before" data-label="变动前余额">${money(before)}</td>
+    <td class="numeric balance after" data-label="变动后余额">${money(after)}</td>
+    <td class="detail">${text(r.change_reason||'—')}<small>${text(info.join(' · '))}</small>${remark?'<div class="remark">'+text(remark)+'</div>':''}</td>
+  </tr>`;
+}
+function billMessage(msg,venue=''){
+  el('billVenue').textContent=venue;
+  el('billVenue').hidden=!venue;
+  el('bills').innerHTML=msg?'<div class="unavailable">'+text(msg)+'</div>':'';
+}
+function timeSpan(start,end){
+  return text(start||'--')+' 至 '+text(end && start && String(end).slice(0,11)===String(start).slice(0,11)?String(end).slice(11):(end||'--'));
+}
+function chargeEvent(e){
+  const kind=e.kind==='withdraw'?'提现抵扣':e.kind==='immediate'?'收益冲正':e.kind==='credit'?'入账抵扣':'实际扣款';
+  const link=e.withdrawal_id?'提现单 #'+text(e.withdrawal_id):'';
+  return `<div class="charge">
+    <span>${kind} · 流水 #${text(e.id||'--')}</span>
+    <span>${text(e.time||'--')}</span>
+    <span><b class="cut">扣款 ${money(cents(e.amount))}</b> ${link}</span>
+    <span>余额 ${money(cents(e.before))} → ${money(cents(e.after))}</span>
+  </div>`;
+}
+function orderDetail(b,expanded){
+  const review=b.state==='review',uncredited=b.state==='uncredited';
+  const pending=b.state==='pending'||b.state==='partial';
+  const state=review?'待复核':uncredited?'未入账调减':b.state==='pending'?'待扣款':b.state==='partial'?'部分已扣':'已扣清';
+  const name=uncredited?'调减':pending?'待扣':'已扣';
+  const value=uncredited?b.uncredited:pending?b.pending:b.paid;
+  const eventBlock=review?'<span class="detail-label">扣款明细待平台复核。</span>':
+    b.events.length?b.events.map(chargeEvent).join(''):
+    '<span class="detail-label">'+(uncredited?'已在原日账中调减，未从场地余额扣款。':'本单尚未发生实际扣款。')+'</span>';
+  const charges=review?'待复核':money(cents(b.paid));
+  return `<details class="order" data-bill="${text(b.bill_id)}"${expanded?' open':''}>
+    <summary>
+      <span class="order-ref"><span class="order-date">账期 ${text(b.bill_date||'--')}</span><span class="order-id">${text(b.order_id||'--')}</span></span>
+      <span class="formula">
+        <span>订单实付<b>${money(cents(b.gross))}</b></span><i>−</i>
+        <span>推广费<b>${money(cents(b.promo))}</b></span><i>=</i>
+        <span class="net">场地净额<b>${money(cents(b.net))}</b></span>
+      </span>
+      <span class="status">
+        <span class="pill${review?' check':pending?' wait':''}">${state}</span>
+        ${review?'':'<span class="rem">'+name+' '+money(cents(value))+'</span>'}
+      </span>
+      <span class="toggle"></span>
+    </summary>
+    <div class="order-body">
+      <dl class="order-info">
+        <div><dt>驾驶时间</dt><dd>${timeSpan(b.start_time,b.end_time)}</dd></div>
+        <div><dt>日账 #${text(b.bill_id)} · 净收益调整前后</dt><dd>${money(cents(b.old_net))} → ${money(cents(b.new_net))}</dd></div>
+        <div><dt>登记时间</dt><dd>${text(b.registered_at||'--')}</dd></div>
+      </dl>
+      <div class="order-amounts">
+        <span>已实际扣款<b>${charges}</b></span>
+        <span>剩余待扣<b>${review?'待复核':money(cents(b.pending))}</b></span>
+        <span>未入账调减<b>${review?'待复核':money(cents(b.uncredited))}</b></span>
+      </div>
+      <div class="order-events">${eventBlock}</div>
+    </div>
+  </details>`;
+}
+function renderBills(data){
+  const detail=data.bill_details,venue=data.venue_id?'场地 '+data.venue_id:'';
+  const unavailable=()=>billMessage('明细暂不可用，请稍后重新查询。',venue);
+  if(!venue || !detail || detail.status!=='ok' || !Array.isArray(detail.rows))return unavailable();
+  const rows=detail.rows;
+  if(!rows.length)return billMessage('本场地暂无已登记的异常账单',venue);
+  let outstanding=0,credit=0,adjustment=0,total=0,review=false;
+  for(const r of rows){
+    if(!r||String(r.venue_id)!==String(data.venue_id)||!r.bill_id||!['pending','partial','uncredited','cleared','review'].includes(r.state))return unavailable();
+    if(r.state==='review'){review=true;continue}
+    const n=['gross','promo','net','old_net','new_net','paid','pending','uncredited'].map(k=>cents(r[k]));
+    if(!Array.isArray(r.events)||r.events.some(e=>!e)||n.some(x=>x===null||x<0))return unavailable();
+    const [gross,promo,net,oldNet,newNet,paid,pending,uncredited]=n;
+    if(gross-promo!==net||oldNet-newNet!==net||paid+pending+uncredited!==net)return unavailable();
+    outstanding+=pending;credit+=paid;adjustment+=uncredited;total+=net;
+  }
+  const expanded=new Set(Array.from(document.querySelectorAll('#bills .order[open]'),e=>e.dataset.bill));
+  const wasListed=el('bills').querySelector('.order')!==null;
+  el('billVenue').hidden=false;
+  el('billVenue').textContent=venue+' · '+rows.length+' 笔';
+  const value=n=>review?'待复核':money(n);
+  let note='本批净额已抵扣完毕。下方扣款流水与上方订单逐笔对应，不会重复扣取。';
+  if(review)note='部分账单待平台复核，合计暂不显示。';
+  else if(outstanding>0)note='更正日账时，这部分收益已转入场地余额。剩余待扣款仅在普通提现申请提交成功时抵扣。可申请额度和输入的提现金额均须大于 <strong>'+money(outstanding)+'</strong>。';
+  else if(adjustment>0)note='未入账的部分已从原日账中调减，不再从场地余额扣款。';
+  el('bills').innerHTML=`<p class="reason">经核对，以下驾驶订单使用了异常增加的账户余额。平台按每笔实付减去原推广费，更正了对应的日账收益。推广费不会重复扣取。</p>
+    <dl class="bill-figures">
+      <div class="${!review&&outstanding>0?'due':''}"><dt>剩余待扣</dt><dd>${value(outstanding)}</dd></div>
+      <div><dt>已实际扣款</dt><dd>${value(credit)}</dd></div>
+      <div><dt>未入账调减</dt><dd>${value(adjustment)}</dd></div>
+      <div><dt>调整净额合计</dt><dd>${value(total)}</dd></div>
+    </dl>
+    <p class="bill-tip">${note}</p>
+    ${rows.map((r,i)=>orderDetail(r,wasListed?expanded.has(String(r.bill_id)):i===0)).join('')}
+    <p class="bill-tip" style="margin-top:12px">如对金额有疑问，请提供对应的订单号和日账编号，联系平台复核。</p>`;
+}
 
-function render(data){
+function message(s){
+  el('tbody').innerHTML='<tr><td class="empty" colspan="6">'+text(s)+'</td></tr>';
+}
+function render(data,isAbnormal){
   const rows=Array.isArray(data.rows)?data.rows:[];
   const summary=data.summary||{};
-  total=Number(data.total||0);
-  els.revenueTotal.textContent=`${money(summary.revenue_total)} 元`;
-  els.recordTotal.textContent=total.toLocaleString('zh-CN');
-  els.abnormalTotal.textContent=Number(summary.abnormal_total||0).toLocaleString('zh-CN');
-  if(!rows.length){
-    els.tbody.innerHTML='<tr><td colspan="10" class="empty">\u6682\u65e0\u6d41\u6c34\u8bb0\u5f55</td></tr>';
-  }else{
-    els.tbody.innerHTML=rows.map(row=>{
-      const amountClass=row.change_type==='withdrawal'?'amount-withdrawal':'amount-revenue';
-      const amountPrefix=row.change_type==='withdrawal'?'-':'+';
-      const rowClass=isProblem(row)?' class="problem-row"':'';
-      return `<tr${rowClass}><td>${text(row.id)}</td><td>${typeName(row.change_type)}</td><td class="${amountClass}">${amountPrefix} ${money(row.change_amount)} 元</td><td>${money(row.balance_after_change)} 元</td><td>${text(row.change_date)}</td><td>${text(row.revenue_date||'--')}</td><td>${text(row.change_reason||'--')}</td><td>${sourceHtml(row)}</td><td>${text(row.operator_id||'--')}</td><td>${text(row.remarks||'--')}</td></tr>`;
-    }).join('');
-  }
-  renderPager(total,Number(data.page||currentPage),Number(data.page_size||els.pageSize.value));
+  if(isAbnormal)renderBills(data);
+  const total=Number(data.total||0),pages=Math.max(1,Math.ceil(total/Number(data.page_size||el('pageSize').value)));
+  page=Math.min(pages,Number(data.page||page));
+  el('venue').textContent='场地 '+(data.venue_id??'—')+' · '+(isAbnormal?'异常数据':'流水记录');
+  const all=cents(summary.abnormal_deducted);
+  const subtotal=rows.reduce((n,r)=>isDebit(r)?n-cents(r.change_amount):n,0);
+  el('deductLabel').textContent=all===null?'本页异常扣款':'异常扣款合计';
+  el('deductTotal').textContent=money(all===null?subtotal:all);
+  el('revenueTotal').textContent=money(cents(summary.revenue_total));
+  el('recordTotal').textContent=total.toLocaleString('zh-CN');
+  el('abnormalTotal').textContent=Number(summary.abnormal_total||0).toLocaleString('zh-CN');
+  if(rows.length)el('tbody').innerHTML=rows.map(entry).join('');
+  else message(isAbnormal?'所选时间内没有异常流水':'暂无符合条件的流水记录');
+  el('note').textContent='收益净变动已包含异常扣款。异常扣款前余额按扣后余额加本笔扣款额反算，其他流水未提供变动前余额。';
+  el('pageInfo').textContent='第 '+page+' / '+pages+' 页，共 '+total+' 条';
+  el('prevBtn').disabled=page<=1;
+  el('nextBtn').disabled=page>=pages;
 }
-function renderPager(totalRows,page,pageSize){const pages=Math.max(1,Math.ceil(totalRows/pageSize));currentPage=Math.min(page,pages);els.pageInfo.textContent=`第 ${currentPage} / ${pages} 页，共 ${totalRows} 条`;els.prevBtn.disabled=currentPage<=1;els.nextBtn.disabled=currentPage>=pages}
-function reload(){currentPage=1;loadData()}function changePage(delta){const pages=Math.max(1,Math.ceil(total/Number(els.pageSize.value)));const next=currentPage+delta;if(next<1||next>pages)return;currentPage=next;loadData()}
-els.pageSize.addEventListener('change',reload);els.dataStatus.addEventListener('change',reload);loadData();
+async function loadData(target=1){
+  const current=++seq,isAbnormal=el('dataStatus').value==='abnormal';
+  const start=el('startDate').value,end=el('endDate').value;
+  el('dataStatus').classList.toggle('active',isAbnormal);
+  el('billPanel').hidden=!isAbnormal;
+  el('ledgerTitle').textContent=isAbnormal?'异常扣款流水':'场地资金流水';
+  if(!isAbnormal)billMessage('');
+  else if(!el('bills').childElementCount)billMessage('正在读取账单…');
+  el('prevBtn').disabled=el('nextBtn').disabled=true;
+  el('error').textContent=el('note').textContent='';
+  el('venue').textContent='本场地流水';
+  el('scope').textContent=isAbnormal?'同一笔提现可能对应多条抵扣记录。':'';
+  for(const id of ['deductTotal','revenueTotal','recordTotal','abnormalTotal','pageInfo'])el(id).textContent='--';
+  if(start && end && start>end){
+    if(isAbnormal && !el('bills').querySelector('.order'))billMessage('请修正日期后重新查询');
+    el('error').textContent='开始日期不能晚于结束日期';
+    message('请调整日期后重新查询');
+    return;
+  }
+  const q=new URLSearchParams({page:target,page_size:el('pageSize').value});
+  if(isAbnormal)q.set('abnormal','1');
+  if(el('changeType').value)q.set('change_type',el('changeType').value);
+  if(start)q.set('start_date',start);
+  if(end)q.set('end_date',end);
+  message('加载中…');
+  try{
+    const res=await fetch(API_URL+'?'+q.toString(),{credentials:'include',cache:'no-store'});
+    const json=await res.json();
+    if(current!==seq)return;
+    if(!res.ok || json.code!==0 || !json.data)throw new Error(json.msg||'查询失败');
+    render(json.data,isAbnormal);
+  }catch(e){
+    if(current!==seq)return;
+    el('error').textContent=e.message||'网络异常，请稍后重试';
+    if(isAbnormal)billMessage('明细暂不可用，请稍后重新查询。');
+    message('无法读取流水');
+  }
+}
+if(new URLSearchParams(location.search).get('abnormal')==='1')el('dataStatus').value='abnormal';
+el('dataStatus').addEventListener('change',()=>{el('changeType').value='';loadData()});
+for(const id of ['pageSize','changeType','startDate','endDate'])el(id).addEventListener('change',()=>loadData());
+el('filters').addEventListener('submit',e=>{e.preventDefault();loadData()});
+el('prevBtn').addEventListener('click',()=>loadData(page-1));
+el('nextBtn').addEventListener('click',()=>loadData(page+1));
+loadData();
 </script>
 </body>
 </html>

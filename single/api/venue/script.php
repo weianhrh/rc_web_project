@@ -91,6 +91,13 @@ try {
                   AND o.payment_amount > 0
                   AND o.pays_type NOT IN ('能量','礼物')
                   AND (o.note IS NULL OR TRIM(o.note) <> 'gift')
+                  /* RC_BILL_EXCLUDE_165295_V1 */
+                  AND (o.uid IS NULL OR o.uid <> 165295 OR NOT EXISTS (
+                      SELECT 1 FROM rc_bill_fix_165295 f
+                      WHERE HEX(f.order_id) = HEX(o.order_id)
+                        AND f.venue_id = o.reservation_id
+                        AND f.bill_date = DATE(o.end_time)
+                  ))
             ";
         } else {
             $totalPaymentSql = "
